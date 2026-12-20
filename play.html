@@ -1,0 +1,2085 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Scape</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+  #game{image-rendering:pixelated;image-rendering:crisp-edges;width:100%;height:auto;aspect-ratio:5/3;display:block;background:#160b2c;outline:none;touch-action:none}
+  .tbtn{user-select:none;-webkit-user-select:none;touch-action:none}
+  .tbtn:active{transform:scale(.94)}
+</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+<div class="max-w-[1000px] mx-auto p-3 sm:p-5 space-y-3">
+  <div class="flex items-center justify-between gap-3">
+    <div>
+      <h1 class="text-lg font-bold tracking-[0.25em] font-mono">NIGHT SCAPE</h1>
+      <p class="text-xs text-[var(--muted-foreground)]">A cozy retro farming sim</p>
+    </div>
+    <div class="flex gap-2">
+      <button id="saveBtn" class="text-xs font-mono px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">SAVE</button>
+      <button id="savesBtn" class="text-xs font-mono px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">SAVES</button>
+      <button id="styleBtn" class="text-xs font-mono px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">STYLE</button>
+      <button id="muteBtn" class="text-xs font-mono px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">♪ SOUND ON</button>
+      <button id="newBtn" class="text-xs font-mono px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">NEW FARM</button>
+    </div>
+  </div>
+
+  <div class="rounded-lg overflow-hidden border border-[var(--border)] shadow-lg">
+    <canvas id="game" width="400" height="240" tabindex="0"></canvas>
+  </div>
+
+  <div id="touch" class="hidden justify-between items-center gap-3 select-none">
+    <div class="grid grid-cols-3 gap-1 w-40">
+      <span></span><button class="tbtn h-12 rounded bg-[var(--card)] border border-[var(--border)]" data-key="ArrowUp">▲</button><span></span>
+      <button class="tbtn h-12 rounded bg-[var(--card)] border border-[var(--border)]" data-key="ArrowLeft">◀</button>
+      <button class="tbtn h-12 rounded bg-[var(--card)] border border-[var(--border)]" data-key="ArrowDown">▼</button>
+      <button class="tbtn h-12 rounded bg-[var(--card)] border border-[var(--border)]" data-key="ArrowRight">▶</button>
+    </div>
+    <button class="tbtn w-20 h-20 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] font-mono font-bold" data-key="Space">USE</button>
+  </div>
+
+  <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-lg p-3 text-xs font-mono grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <div><span class="text-[var(--muted-foreground)]">MOVE</span> WASD / arrows</div>
+    <div><span class="text-[var(--muted-foreground)]">USE / TALK</span> Space, C or click</div>
+    <div><span class="text-[var(--muted-foreground)]">ITEMS</span> 1–9, 0, -, = · wheel</div>
+    <div><span class="text-[var(--muted-foreground)]">QUESTS</span> J or click badge</div>
+  </div>
+  <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+    Explore <b>4 connected maps</b> from Vice Farm: follow the <b>East trail</b> past the shop to <b>Vice Beach</b> (ocean pier &amp; coral shells), the <b>South trail</b> to <b>Palmetto Woods</b> (trees &amp; glow shrooms), or the <b>West trail</b> to <b>Neon Quarry</b> (rocks &amp; neon crystals).
+    Hoe, plant, water, harvest, fish with your <b>Fishing Rod</b> (slot 6), and ship items in the <b>shipping bin</b> overnight.
+  </p>
+</div>
+
+<script>
+(() => {
+'use strict';
+// ================================================================ constants
+const VW = 400, VH = 240, T = 16, MW = 40, MH = 32;
+const G_GRASS = 0, G_PATH = 1, G_WATER = 2, G_FOREST = 3, G_DOCK = 4, G_SAND = 5;
+const HOUSE = { x: 3, y: 1, w: 6, h: 5, door: { x: 5, y: 5 } };
+const SHOP = { x: 27, y: 2, w: 5, h: 4, door: { x: 29, y: 5 } };
+const BIN = { x: 10, y: 5 };
+const DOCK = { x: 26, y: 22, w: 5, h: 2 };
+const FISH_SIGN = { x: 25, y: 21 };
+const DIRS = [[0, 1], [0, -1], [-1, 0], [1, 0]]; // down, up, left, right
+const DARK = '#261138';
+const MAX_E = 120, SLOTS = 16, SAVE_KEY = 'moonvale_save_v1';
+
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const hash = (a, b) => {
+  let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+const R = n => Math.floor(Math.random() * n);
+
+// ================================================================ font
+const GLYPHS = {
+  '0':'111101101101111','1':'010110010010111','2':'111001111100111','3':'111001011001111',
+  '4':'101101111001001','5':'111100111001111','6':'111100111101111','7':'111001010010010',
+  '8':'111101111101111','9':'111101111001111',
+  'A':'010101111101101','B':'110101110101110','C':'011100100100011','D':'110101101101110',
+  'E':'111100110100111','F':'111100110100100','G':'011100101101011','H':'101101111101101',
+  'I':'111010010010111','J':'001001001101010','K':'101101110101101','L':'100100100100111',
+  'M':'101111111101101','N':'110101101101101','O':'010101101101010','P':'110101110100100',
+  'Q':'010101101110011','R':'110101110101101','S':'011100010001110','T':'111010010010010',
+  'U':'101101101101111','V':'101101101101010','W':'101101111111101','X':'101101010101101',
+  'Y':'101101010010010','Z':'111001010100111',
+  ':':'000010000010000','-':'000000111000000','!':'010010010000010','.':'000000000000010',
+  '+':'000010111010000','/':'001001010100100','?':'111001010000010',"'":'010010000000000',
+  ',':'000000000010100','(':'010100100100010',')':'010001001001010','>':'100010001010100',
+  '<':'001010100010001','=':'000111000111000','%':'101001010100101'
+};
+function text(str, x, y, s = 1, col = '#fff', align = 'left', shadow = '#2a1a10') {
+  str = String(str).toUpperCase();
+  const w = str.length * 4 * s - s;
+  if (align === 'center') x -= Math.floor(w / 2); else if (align === 'right') x -= w;
+  x = Math.round(x); y = Math.round(y);
+  const draw = (ox, oy, c) => {
+    ctx.fillStyle = c;
+    for (let i = 0; i < str.length; i++) {
+      const g = GLYPHS[str[i]]; if (!g) continue;
+      for (let p = 0; p < 15; p++) if (g[p] === '1') ctx.fillRect(ox + i * 4 * s + (p % 3) * s, oy + Math.floor(p / 3) * s, s, s);
+    }
+  };
+  if (shadow) draw(x + (s > 1 ? s : 1), y + (s > 1 ? s : 1), shadow);
+  draw(x, y, col);
+  return w;
+}
+
+// ================================================================ art helpers
+function paint(w, h, fn) { const c = mk(w, h), g = c.getContext('2d'); fn((x, y, ww, hh, col) => { g.fillStyle = col; g.fillRect(x, y, ww, hh); }, g); return c; }
+function sprite(rows, pal) {
+  return paint(rows[0].length, rows.length, px => rows.forEach((row, y) => [...row].forEach((ch, x) => { if (pal[ch]) px(x, y, 1, 1, pal[ch]); })));
+}
+function flip(src) { const c = mk(src.width, src.height), g = c.getContext('2d'); g.translate(src.width, 0); g.scale(-1, 1); g.drawImage(src, 0, 0); return c; }
+
+// ---------------------------------------------------------------- player sprites (customizable per save)
+const CHAR_OPTS = {
+  skin:  ['#f5b99b', '#ffd5c2', '#d99870', '#b56e4b', '#874c32', '#5c3120'],
+  hair:  ['#3a1b2e', '#ff3e9d', '#00e5ff', '#ffd180', '#d9534f', '#7b4aff', '#f5e6e0'],
+  style: ['SHORT', 'SPIKY', 'LONG', 'CAP'],
+  shirt: ['#00c4cc', '#ff3e9d', '#ff7b54', '#ffd180', '#3d2a6e', '#fff0e6', '#3ec7a5'],
+  trim:  ['#ff5296', '#00e5ff', '#ffd180', '#ff7b54', '#9b59ff', '#ffffff'],
+  pants: ['#2d2054', '#1f162e', '#d9a48f', '#5c2d5c', '#2b598a', '#1d6e64'],
+  shoes: ['#ff7b54', '#fff0e6', '#00e5ff', '#ff3e9d', '#3a1b2e']
+};
+const CHAR_ROWS = [
+  { key: 'skin',  label: 'SKIN' },
+  { key: 'style', label: 'HAIR STYLE' },
+  { key: 'hair',  label: 'HAIR COLOR' },
+  { key: 'shirt', label: 'SHIRT' },
+  { key: 'trim',  label: 'ACCENT' },
+  { key: 'pants', label: 'PANTS' },
+  { key: 'shoes', label: 'SHOES' }
+];
+const defaultChar = () => ({ skin: 0, style: 0, hair: 0, shirt: 0, trim: 0, pants: 0, shoes: 0 });
+let char = defaultChar();
+const sanitizeChar = c => {
+  const out = defaultChar();
+  if (!c) return out;
+  for (const k in out) out[k] = clamp((c[k] | 0), 0, CHAR_OPTS[k].length - 1);
+  return out;
+};
+const HAIR_DOWN = [
+  ['....hhhh....', '...hhhhhh...', '..hhhhhhhh..', '..hssssssh..', '..ssessess..', '..ssssssss..', '...ssssss...'],
+  ['..h.h..h.h..', '.hhhhhhhhh..', '..hhhhhhhh..', '..hssssssh..', '..ssessess..', '..ssssssss..', '...ssssss...'],
+  ['...hhhhhh...', '..hhhhhhhh..', '.hhhhhhhhhh.', '.hhsssssshh.', '.hhssessshh.', '.hhsssssshh.', '..hssssssh..'],
+  ['...TTTTTT...', '..TTTTTTTT..', '.TTTTTTTTTT.', '..hssssssh..', '..ssessess..', '..ssssssss..', '...ssssss...']
+];
+const HAIR_UP = [
+  ['....hhhh....', '...hhhhhh...', '..hhhhhhhh..', '..hhhhhhhh..', '..hhhhhhhh..', '..shhhhhhs..', '...ssssss...'],
+  ['..h.h..h.h..', '.hhhhhhhhh..', '..hhhhhhhh..', '..hhhhhhhh..', '..hhhhhhhh..', '..shhhhhhs..', '...ssssss...'],
+  ['...hhhhhh...', '..hhhhhhhh..', '.hhhhhhhhhh.', '.hhhhhhhhhh.', '.hhhhhhhhhh.', '.hhhhhhhhhh.', '..hhhhhhhh..'],
+  ['...TTTTTT...', '..TTTTTTTT..', '.TTTTTTTTTT.', '..hhhhhhhh..', '..hhhhhhhh..', '..shhhhhhs..', '...ssssss...']
+];
+const HAIR_SIDE = [
+  ['....hhhh....', '...hhhhhh...', '..hhhhhhhh..', '..hhhhssss..', '..hhhssess..', '..hhssssss..', '...hsssss...'],
+  ['..h.h..h....', '.hhhhhhhh...', '..hhhhhhhh..', '..hhhhssss..', '..hhhssess..', '..hhssssss..', '...hsssss...'],
+  ['...hhhhhh...', '..hhhhhhhh..', '.hhhhhhhhh..', '.hhhhhssss..', '.hhhhssess..', '.hhhssssss..', '.hhhsssss...'],
+  ['...TTTTTT...', '..TTTTTTTT..', '.TTTTTTTTTT.', '..hhhhssss..', '..hhhssess..', '..hhssssss..', '...hsssss...']
+];
+const BODY = ['..tttttttt..', '.tttttttttt.', '.sTttttttTs.', '.spppppppps.', '..pppppppp..', '..ppp..ppp..'];
+const SIDE_BODY = ['...tttttt...', '...tttttt...', '...tTttss...', '...pppppp...', '...pppppp...', '...pp..pp...'];
+const FB_LEGS = [
+  ['..ppp..ppp..', '..bbb..bbb..', '..bbb..bbb..'],
+  ['..ppp...pp..', '..bbb...bb..', '........bb..'],
+  ['..pp...ppp..', '..bb...bbb..', '..bb........']
+];
+const SIDE_LEGS = [
+  ['...pp..pp...', '...bb..bb...', '...bb..bbb..'],
+  ['..pp....pp..', '..bb....bb..', '.bb......bb.'],
+  ['....pppp....', '....bbbb....', '....bbbbb...']
+];
+function buildPlayerSprites(raw) {
+  const c = sanitizeChar(raw);
+  const pal = {
+    h: CHAR_OPTS.hair[c.hair], s: CHAR_OPTS.skin[c.skin], e: '#190c26',
+    t: CHAR_OPTS.shirt[c.shirt], T: CHAR_OPTS.trim[c.trim],
+    p: CHAR_OPTS.pants[c.pants], b: CHAR_OPTS.shoes[c.shoes]
+  };
+  const st = c.style;
+  const side = SIDE_LEGS.map(l => sprite([...HAIR_SIDE[st], ...SIDE_BODY, ...l], pal));
+  return [
+    FB_LEGS.map(l => sprite([...HAIR_DOWN[st], ...BODY, ...l], pal)),
+    FB_LEGS.map(l => sprite([...HAIR_UP[st], ...BODY, ...l], pal)),
+    side.map(flip),
+    side
+  ];
+}
+let PS = buildPlayerSprites(char);
+const rebuildPlayerSprites = c => { char = sanitizeChar(c); PS = buildPlayerSprites(char); };
+
+// ---------------------------------------------------------------- items & crops
+const CROPS = {
+  parsnip:     { name: 'Parsnip',     price: 20, sell: 35,  days: 4,  food: 25, col: '#f1dc8f', dark: '#c9a94f' },
+  potato:      { name: 'Potato',      price: 50, sell: 80,  days: 6,  food: 30, col: '#c99555', dark: '#93643a' },
+  cauliflower: { name: 'Cauliflower', price: 80, sell: 175, days: 10, food: 50, col: '#f4f1e0', dark: '#bdb594' },
+  blueberry:   { name: 'Blueberry',   price: 80, sell: 50,  days: 8,  food: 15, regrow: 3, yield: 3, col: '#4d6be0', dark: '#2f45a8' }
+};
+const FISH = {
+  carp:    { name: 'Carp',    sell: 30,  food: 20, weight: 35, speed: 0.45, erratic: 0.015, col: '#b89460', fin: '#7d5f36' },
+  sunfish: { name: 'Sunfish', sell: 45,  food: 25, weight: 28, speed: 0.65, erratic: 0.025, col: '#e8b948', fin: '#d97a36' },
+  perch:   { name: 'Perch',   sell: 55,  food: 30, weight: 20, speed: 0.85, erratic: 0.032, col: '#79a85a', fin: '#e07a3f' },
+  trout:   { name: 'Trout',   sell: 85,  food: 40, weight: 12, speed: 1.05, erratic: 0.04,  col: '#d98872', fin: '#8a5248' },
+  bass:    { name: 'Bass',    sell: 120, food: 50, weight: 5,  speed: 1.35, erratic: 0.055, col: '#5a8f6a', fin: '#365c42' }
+};
+const ITEMS = {
+  hoe: { name: 'Hoe', tool: 1 }, can: { name: 'Watering Can', tool: 1 }, axe: { name: 'Axe', tool: 1 },
+  pick: { name: 'Pickaxe', tool: 1 }, scythe: { name: 'Scythe', tool: 1 }, rod: { name: 'Fishing Rod', tool: 1 },
+  wood: { name: 'Wood', sell: 2 }, stone: { name: 'Stone', sell: 2 }, fiber: { name: 'Fiber', sell: 1 },
+  shell: { name: 'Coral Shell', sell: 35, food: 15 }, shroom: { name: 'Glow Shroom', sell: 40, food: 30 },
+  crystal: { name: 'Neon Crystal', sell: 75 },
+  salad: { name: 'Salad', sell: 55, food: 60 }
+};
+for (const k in CROPS) {
+  const c = CROPS[k];
+  ITEMS['seed_' + k] = { name: c.name + ' Seeds', seed: k, sell: Math.floor(c.price / 2) };
+  ITEMS[k] = { name: c.name, sell: c.sell, food: c.food };
+}
+for (const k in FISH) {
+  const f = FISH[k];
+  ITEMS[k] = { name: f.name, sell: f.sell, food: f.food, fish: 1 };
+}
+
+const WOODC = '#8a5a2b', MET = '#a3acb6', METD = '#5f6770', METL = '#e2e7eb';
+const handle = px => { for (let i = 0; i < 8; i++) { px(2 + i, 10 - i, 1, 1, WOODC); px(2 + i, 11 - i, 1, 1, '#5e3a1a'); } };
+const makeFishIcon = (col, fin) => paint(12, 12, px => {
+  px(2, 4, 6, 4, col); px(3, 3, 4, 6, col); px(8, 5, 2, 2, col);
+  px(9, 3, 2, 2, fin); px(9, 7, 2, 2, fin); px(4, 2, 3, 1, fin); px(5, 9, 2, 1, fin);
+  px(3, 4, 2, 1, '#ffffff'); px(3, 5, 1, 1, '#1f1f24'); px(1, 5, 1, 2, col);
+});
+const ICON = {
+  hoe: paint(12, 12, px => { handle(px); px(7, 1, 4, 2, MET); px(9, 3, 2, 3, MET); px(9, 6, 2, 1, METD); px(7, 1, 4, 1, METL); }),
+  axe: paint(12, 12, px => { handle(px); px(6, 1, 4, 4, MET); px(5, 2, 1, 3, METL); px(9, 1, 1, 4, METD); }),
+  pick: paint(12, 12, px => { handle(px); px(4, 2, 2, 1, MET); px(6, 1, 4, 1, METL); px(10, 2, 1, 2, MET); px(3, 3, 1, 1, METD); px(11, 4, 1, 1, METD); }),
+  scythe: paint(12, 12, px => { handle(px); px(3, 1, 7, 1, METL); px(1, 2, 4, 1, MET); px(0, 3, 2, 1, METD); px(9, 1, 2, 2, METD); }),
+  rod: paint(12, 12, px => {
+    for (let i = 0; i < 8; i++) { px(1 + i, 10 - i, 1, 1, '#8a5a2b'); if (i < 3) px(1 + i, 11 - i, 1, 1, '#5e3a1a'); }
+    px(9, 2, 2, 1, '#c29c62'); px(10, 3, 1, 5, '#dceaf5'); px(9, 8, 2, 2, '#e04f3f'); px(9, 8, 1, 1, '#ffffff');
+  }),
+  can: paint(12, 12, px => {
+    px(2, 4, 7, 6, '#5b8fc4'); px(3, 5, 2, 2, '#9cc6ec'); px(4, 1, 4, 1, '#3d6690'); px(3, 2, 1, 2, '#3d6690'); px(8, 2, 1, 2, '#3d6690');
+    px(9, 5, 1, 2, '#5b8fc4'); px(10, 4, 1, 1, '#5b8fc4'); px(11, 3, 1, 1, '#5b8fc4'); px(2, 10, 7, 1, '#3d6690');
+  }),
+  wood: paint(12, 12, px => { px(1, 4, 10, 5, '#8a5a2b'); px(1, 4, 10, 1, '#b07a40'); px(9, 4, 2, 5, '#d9a866'); px(10, 6, 1, 1, '#8a5a2b'); px(1, 8, 10, 1, '#5e3a1a'); }),
+  stone: paint(12, 12, px => { px(2, 5, 8, 5, '#8d8d94'); px(3, 4, 5, 1, '#8d8d94'); px(3, 5, 3, 2, '#b9b9c0'); px(2, 9, 8, 1, '#5d5d66'); }),
+  fiber: paint(12, 12, px => { px(3, 2, 1, 8, '#5fa83f'); px(5, 1, 1, 9, '#7cc44f'); px(7, 3, 1, 7, '#5fa83f'); px(9, 2, 1, 8, '#7cc44f'); px(2, 8, 9, 2, '#c9a94f'); }),
+  salad: paint(12, 12, px => { px(2, 4, 8, 3, '#5fb34a'); px(3, 3, 3, 2, '#7cd45f'); px(6, 4, 2, 2, '#e04f3f'); px(1, 7, 10, 3, '#efe9d8'); px(2, 10, 8, 1, '#b9b19a'); }),
+  shell: paint(12, 12, px => { px(2, 6, 8, 4, '#ff7eb6'); px(3, 4, 6, 3, '#ff9ecb'); px(4, 3, 4, 2, '#ffd180'); px(3, 6, 1, 4, '#d9367d'); px(6, 5, 1, 5, '#d9367d'); px(8, 6, 1, 4, '#d9367d'); px(4, 10, 4, 1, '#ffd180'); }),
+  shroom: paint(12, 12, px => { px(4, 6, 4, 5, '#ffe6dc'); px(5, 6, 1, 5, '#c99ab5'); px(2, 3, 8, 4, '#ff3e9d'); px(3, 2, 6, 1, '#ff7eb6'); px(3, 4, 2, 1, '#00e5ff'); px(7, 3, 2, 1, '#00e5ff'); px(6, 5, 1, 1, '#ffd180'); }),
+  crystal: paint(12, 12, px => { px(5, 1, 2, 3, '#7cf7ff'); px(4, 3, 4, 6, '#00e5ff'); px(3, 5, 2, 4, '#ff3e9d'); px(7, 4, 2, 5, '#b84aff'); px(5, 4, 1, 4, '#ffffff'); px(4, 9, 4, 2, '#2d1545'); }),
+  parsnip: paint(12, 12, px => { px(4, 1, 1, 3, '#5fb34a'); px(6, 0, 1, 4, '#4f9d3f'); px(8, 1, 1, 3, '#5fb34a'); px(4, 4, 5, 2, CROPS.parsnip.col); px(5, 6, 3, 2, CROPS.parsnip.col); px(5, 8, 2, 2, CROPS.parsnip.col); px(6, 10, 1, 1, CROPS.parsnip.col); px(7, 5, 1, 3, CROPS.parsnip.dark); }),
+  potato: paint(12, 12, px => { px(2, 4, 8, 6, CROPS.potato.col); px(3, 3, 6, 1, CROPS.potato.col); px(3, 10, 6, 1, CROPS.potato.dark); px(4, 6, 1, 1, CROPS.potato.dark); px(7, 7, 1, 1, CROPS.potato.dark); px(3, 4, 2, 1, '#e0b57a'); }),
+  cauliflower: paint(12, 12, px => { px(1, 6, 10, 4, '#5fa83f'); px(2, 2, 8, 5, CROPS.cauliflower.col); px(3, 1, 6, 1, CROPS.cauliflower.col); px(4, 3, 1, 1, CROPS.cauliflower.dark); px(7, 4, 1, 1, CROPS.cauliflower.dark); px(5, 5, 1, 1, CROPS.cauliflower.dark); }),
+  blueberry: paint(12, 12, px => { const c = CROPS.blueberry.col; px(5, 1, 2, 1, '#5fb34a'); px(4, 2, 4, 4, c); px(2, 5, 4, 4, c); px(6, 6, 4, 4, c); px(5, 3, 1, 1, '#9fb4ff'); px(3, 6, 1, 1, '#9fb4ff'); px(7, 7, 1, 1, '#9fb4ff'); }),
+  upgrade: paint(12, 12, px => { px(2, 4, 7, 6, '#d08a3a'); px(3, 5, 2, 2, '#f2c48a'); px(4, 1, 4, 1, '#8f5520'); px(3, 2, 1, 2, '#8f5520'); px(8, 2, 1, 2, '#8f5520'); px(9, 5, 1, 2, '#d08a3a'); px(10, 4, 1, 1, '#d08a3a'); px(11, 3, 1, 1, '#d08a3a'); px(2, 10, 7, 1, '#8f5520'); })
+};
+for (const k in FISH) ICON[k] = makeFishIcon(FISH[k].col, FISH[k].fin);
+for (const k in CROPS) {
+  const c = CROPS[k];
+  ICON['seed_' + k] = paint(12, 12, px => { px(2, 1, 8, 10, '#e9d8a6'); px(2, 1, 8, 2, c.dark); px(4, 5, 4, 4, c.col); px(5, 4, 2, 1, '#5fb34a'); px(2, 10, 8, 1, '#b9a477'); px(9, 1, 1, 10, '#cdb985'); });
+}
+
+// ---------------------------------------------------------------- tiles & props (GTA 6 / Vice sunset palette)
+const GRASS = [0, 1, 2, 3].map(v => paint(T, T, px => {
+  px(0, 0, T, T, '#23786a');
+  // layered tropical turf blades & sunset rim flecks
+  for (let i = 0; i < 10; i++) {
+    const x = Math.floor(hash(v, i) * 15), y = Math.floor(hash(i, v + 9) * 14);
+    px(x, y, 1, 2, '#1a5c54'); px(x + 1, y + 1, 1, 1, '#1a5c54');
+  }
+  for (let i = 0; i < 7; i++) {
+    const x = Math.floor(hash(v + 3, i) * 15), y = Math.floor(hash(i + 7, v) * 15);
+    px(x, y, 1, 1, i % 3 === 0 ? '#4ac9a3' : '#2f9982');
+  }
+  if (v === 2) {
+    // subtle warm sunset pebble & clover
+    px(10, 4, 2, 1, '#36ad8f'); px(11, 3, 1, 1, '#6ce6be');
+    px(3, 11, 2, 1, '#164d47');
+  }
+  if (v === 3) {
+    // hibiscus / flamingo-pink & sunset-gold tropical flowers
+    px(4, 5, 1, 1, '#ffd180'); px(3, 5, 1, 1, '#ff5ea2'); px(5, 5, 1, 1, '#ff5ea2'); px(4, 4, 1, 1, '#ff9ecb'); px(4, 6, 1, 1, '#d9367d');
+    px(11, 10, 1, 1, '#ff6e7f'); px(10, 10, 1, 1, '#ffd180'); px(12, 10, 1, 1, '#fff0c2'); px(11, 9, 1, 1, '#ffd180'); px(11, 11, 1, 1, '#d94c62');
+  }
+}));
+const PATH = paint(T, T, px => {
+  // warm Miami coral-sand & sunlit peach path with flagstones
+  px(0, 0, T, T, '#e0a994');
+  for (let i = 0; i < 10; i++) px(Math.floor(hash(i, 3) * 14), Math.floor(hash(5, i) * 14), 2, 1, i % 2 ? '#c98878' : '#f2c7b3');
+  px(2, 2, 4, 3, '#d49480'); px(2, 2, 3, 1, '#f7d6c6'); px(3, 5, 3, 1, '#a86c63');
+  px(9, 8, 5, 4, '#d99a85'); px(9, 8, 4, 1, '#f7d6c6'); px(10, 12, 4, 1, '#a86c63');
+  px(6, 13, 2, 1, '#ffe0c7'); px(13, 3, 1, 1, '#fff0e6');
+});
+const SAND = [0, 1].map(v => paint(T, T, px => {
+  px(0, 0, T, T, '#f0b89e');
+  for (let i = 0; i < 8; i++) px(Math.floor(hash(v + 5, i) * 15), Math.floor(hash(i + 2, v) * 15), 2, 1, i % 2 ? '#e09a86' : '#ffd8be');
+  if (v === 1) { px(5, 11, 1, 1, '#ff7eb6'); px(12, 4, 2, 1, '#fff0e6'); }
+}));
+const QUARRY_TILE = [0, 1].map(v => paint(T, T, px => {
+  px(0, 0, T, T, '#3a224d');
+  for (let i = 0; i < 8; i++) px(Math.floor(hash(v + 11, i) * 13), Math.floor(hash(i, v + 13) * 13), 3, 2, i % 2 ? '#2b163b' : '#52306b');
+  px(2, 4, 2, 1, '#6b3e82'); px(11, 11, 1, 1, v ? '#00e5ff' : '#ff3e9d');
+}));
+const FOREST = [0, 1].map(v => paint(T, T, px => {
+  px(0, 0, T, T, '#1a1138');
+  for (let i = 0; i < 12; i++) {
+    const x = Math.floor(hash(v + 20, i) * 13), y = Math.floor(hash(i, v + 30) * 13);
+    px(x, y, 4, 3, '#261a4f'); px(x + 1, y, 2, 1, '#1d5c5c'); px(x, y + 2, 3, 1, '#130b29');
+  }
+  for (let i = 0; i < 4; i++) {
+    const x = Math.floor(hash(v + 40, i) * 14), y = Math.floor(hash(i, v + 50) * 14);
+    px(x, y, 1, 1, i === 0 ? '#ff5ea2' : '#35a89b');
+  }
+}));
+const WATER = [0, 1].map(v => paint(T, T, px => {
+  // electric Vice City turquoise with sunset peach/cyan glint ripples
+  px(0, 0, T, T, '#089bb5');
+  px(0, 0, T, 1, '#078ca6');
+  for (let i = 0; i < 4; i++) {
+    const x = (Math.floor(hash(v + 60, i) * 12) + v * 4) % 12;
+    const y = Math.floor(hash(i, v + 70) * 13) + 1;
+    px(x, y, 5, 1, i === 0 ? '#6ef2ff' : '#26cfe3');
+    if (i === 1) px(x + 1, y + 1, 2, 1, '#ff9ec4');
+  }
+}));
+const SOIL = paint(T, T, px => {
+  px(0, 0, T, T, '#633045');
+  px(0, 0, T, 1, '#854358');
+  for (let y = 3; y < T; y += 4) { px(1, y, 14, 1, '#471e32'); px(1, y - 1, 14, 1, '#783c52'); }
+  px(3, 5, 1, 1, '#9e5c6b'); px(11, 9, 1, 1, '#9e5c6b'); px(6, 13, 1, 1, '#361425');
+});
+const SOIL_W = paint(T, T, px => {
+  px(0, 0, T, T, '#381930');
+  px(0, 0, T, 1, '#4d2340');
+  for (let y = 3; y < T; y += 4) { px(1, y, 14, 1, '#240e21'); px(2, y - 1, 12, 1, '#4c3057'); }
+  px(5, 5, 2, 1, '#5cd6e6'); px(10, 11, 1, 1, '#5cd6e6');
+});
+const CANOPY = [0, 1].map(v => paint(28, 28, px => {
+  const blobs = [[14, 15, 12], [8, 12, 7], [20, 11, 7], [14, 7, 7]];
+  for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) {
+    let inside = false; for (const [bx, by, r] of blobs) if ((x - bx) ** 2 + (y - by) ** 2 < r * r) inside = true;
+    if (!inside) continue;
+    // tropical teal-emerald with sunset violet shadow & warm coral-gold crown rim
+    let shade = v ? '#1e6e64' : '#1b635e';
+    if (y > 19 || x > 22) shade = '#241a4a';
+    else if (y > 16) shade = '#1a424d';
+    else if ((x - 10) ** 2 + (y - 7) ** 2 < 34) shade = '#3ec7a5';
+    if (y < 6 && x > 7 && x < 19) shade = '#ff9e7d';
+    px(x, y, 1, 1, shade);
+  }
+  for (let i = 0; i < 10; i++) {
+    const lx = 5 + Math.floor(hash(v, i + 90) * 18), ly = 4 + Math.floor(hash(i + 90, v) * 14);
+    px(lx, ly, 1, 1, i < 3 ? '#ffd180' : '#57e3be');
+  }
+  if (v === 1) {
+    // flamingo-pink bougainvillea blossoms
+    [[8, 14], [18, 11], [14, 18], [11, 9], [20, 16]].forEach(([bx, by]) => {
+      px(bx, by, 2, 2, '#ff3e9d'); px(bx, by, 1, 1, '#ffb3d6');
+    });
+  }
+}));
+const HOUSE_IMG = paint(96, 80, px => {
+  // Vice City art-deco coastal villa (peach stucco, magenta roof, cyan windows, palm planters)
+  px(4, 38, 88, 42, '#f5c7b8');
+  for (let y = 42; y < 76; y += 5) px(4, y, 88, 1, '#e0a294');
+  // art-deco side pilasters
+  px(4, 38, 4, 38, '#ffe6dc'); px(88, 38, 4, 38, '#d48e87');
+  // cyan trim band
+  px(4, 38, 88, 2, '#00d9e6'); px(4, 74, 88, 2, '#00b4c4');
+  // foundation
+  px(4, 76, 88, 4, '#3a2254'); px(4, 76, 88, 1, '#68408a');
+  // terracotta-magenta tiled roof
+  for (let y = 6; y < 42; y++) {
+    const inset = Math.max(0, Math.round((26 - y) * 0.5));
+    const col = y % 5 === 0 ? '#781f52' : (y < 14 ? '#ff5ea2' : (y < 28 ? '#d6367d' : '#a82665'));
+    px(inset, y, 96 - inset * 2, 1, col);
+    if (y % 5 === 2) for (let tx = inset + 2; tx < 94 - inset; tx += 8) px(tx, y, 2, 1, '#ff9ec4');
+  }
+  px(0, 40, 96, 3, '#4f1238'); px(10, 6, 76, 2, '#ffd180');
+  // chimney with sunset coral top
+  px(72, 0, 10, 16, '#5e244f'); px(72, 0, 10, 2, '#ff8e72'); px(74, 5, 2, 2, '#8c3b6f'); px(78, 10, 2, 2, '#3d1636');
+  // wooden/turquoise door + awning
+  px(33, 49, 15, 3, '#ff3e9d'); px(34, 49, 13, 1, '#ff9ec4');
+  px(34, 52, 13, 28, '#3d1e4d'); px(35, 53, 11, 26, '#00a6b8'); px(40, 53, 1, 26, '#007587');
+  px(36, 55, 3, 9, '#23d9eb'); px(42, 55, 3, 9, '#23d9eb');
+  px(44, 67, 2, 2, '#ffd180');
+  // porch step
+  px(31, 78, 19, 2, '#ffd180');
+  // sunlit cyan windows with neon flower boxes
+  for (const wx of [12, 66]) {
+    px(wx - 2, 48, 20, 18, '#3a1b4f');
+    px(wx - 1, 49, 18, 16, '#ff3e9d');
+    px(wx, 50, 16, 14, '#24e1f2');
+    px(wx, 50, 16, 4, '#a6f9ff');
+    px(wx + 7, 50, 2, 14, '#3a1b4f'); px(wx, 56, 16, 2, '#3a1b4f');
+    px(wx - 2, 65, 20, 3, '#4f2766');
+    for (let i = 0; i < 5; i++) px(wx + i * 4, 63, 2, 2, i % 2 ? '#ff3e9d' : '#ffd180');
+    px(wx + 1, 64, 1, 1, '#3ec7a5'); px(wx + 9, 64, 1, 1, '#3ec7a5');
+  }
+});
+const SHOP_IMG = paint(80, 64, px => {
+  // Vice City neon beach-shack general store
+  px(2, 22, 76, 42, '#ffe0cc'); for (let y = 26; y < 60; y += 5) px(2, y, 76, 1, '#e8b9a5');
+  px(2, 60, 76, 4, '#341e4d'); px(2, 60, 76, 1, '#00d9e6');
+  // deep violet cornice
+  px(0, 0, 80, 10, '#2a1242'); px(0, 8, 80, 2, '#ff3e9d'); px(0, 0, 80, 1, '#00e5ff');
+  // hot magenta & cream striped awning
+  for (let x = 0; x < 80; x += 8) {
+    const c = (x / 8) % 2 ? '#fff2e6' : '#ff3e9d';
+    px(x, 10, 8, 12, c); px(x + 1, 22, 6, 1, c); px(x + 2, 23, 4, 1, c);
+    px(x, 21, 8, 1, (x / 8) % 2 ? '#e0b8b0' : '#b81d6d');
+  }
+  // glowing cyan display windows
+  for (const wx of [6, 62]) {
+    px(wx - 1, 29, 14, 12, '#2d1545'); px(wx, 30, 12, 10, '#1ad9eb'); px(wx + 1, 31, 4, 2, '#c2fcff');
+    px(wx + 2, 37, 8, 2, '#ff7eb6');
+  }
+  // counter + tropical goods
+  px(22, 44, 36, 20, '#4f275c'); px(22, 44, 36, 3, '#ff8e72'); px(22, 47, 36, 1, '#ffd180'); px(22, 63, 36, 1, '#261030');
+  px(26, 39, 6, 5, '#ff3e9d'); px(34, 38, 6, 6, '#ffd180'); px(43, 40, 8, 4, '#00e5ff'); px(52, 39, 4, 5, '#57e3be');
+  // glowing sign backing
+  px(24, 1, 32, 9, '#190b2e'); px(25, 2, 30, 7, '#2d1545');
+  px(25, 2, 30, 1, '#00e5ff'); px(25, 8, 30, 1, '#ff3e9d');
+});
+const BIN_IMG = paint(16, 16, px => {
+  px(1, 5, 14, 11, '#5c2d5c'); px(1, 5, 14, 1, '#9c5286');
+  px(0, 2, 16, 4, '#ff8e72'); px(0, 2, 16, 1, '#ffd180'); px(0, 5, 16, 1, '#b84c52');
+  px(1, 10, 14, 1, '#36163b'); px(7, 7, 2, 2, '#00e5ff'); px(1, 15, 14, 1, '#210c26');
+});
+const DOCK_TILE = paint(T, T, px => {
+  px(0, 0, T, T, '#b87a6b');
+  for (let y = 0; y < T; y += 4) { px(0, y, T, 1, '#e6b199'); px(0, y + 3, T, 1, '#5e3145'); }
+  px(2, 1, 1, 1, '#261138'); px(13, 1, 1, 1, '#261138'); px(2, 9, 1, 1, '#261138'); px(13, 9, 1, 1, '#261138');
+  px(7, 2, 1, 1, '#ffd180'); px(10, 12, 1, 1, '#ffd180');
+});
+const SIGN_IMG = paint(16, 16, px => {
+  px(7, 9, 2, 7, '#3d1c45'); px(2, 2, 12, 8, '#261138'); px(3, 3, 10, 6, '#ff6e9c');
+  px(4, 4, 8, 1, '#261138'); px(4, 6, 6, 1, '#261138'); px(2, 2, 12, 1, '#00e5ff');
+});
+const LILY_IMG = paint(10, 10, px => {
+  px(2, 2, 6, 6, '#1f8a75'); px(1, 3, 8, 4, '#1f8a75'); px(3, 1, 4, 8, '#1f8a75');
+  px(2, 2, 3, 2, '#4ad9b4'); px(5, 5, 4, 2, '#089bb5'); px(7, 4, 2, 1, '#089bb5');
+});
+const LOTUS_IMG = paint(10, 10, px => {
+  px(2, 2, 6, 6, '#1f8a75'); px(1, 3, 8, 4, '#1f8a75'); px(3, 1, 4, 8, '#1f8a75');
+  px(3, 3, 4, 3, '#ff3e9d'); px(4, 2, 2, 2, '#ffb3d6'); px(4, 4, 2, 1, '#ffd180');
+});
+
+// ================================================================ audio
+let ac = null, master = null, muted = false;
+const muteBtn = document.getElementById('muteBtn');
+function initAudio() {
+  if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = muted ? 0 : 0.5; master.connect(ac.destination); } catch (e) { ac = null; }
+}
+function tone(f, t0, dur, type = 'square', vol = 0.1, f2 = null) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function noise(dur, vol, freq) {
+  if (!ac) return;
+  const len = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const s = ac.createBufferSource(); s.buffer = b;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+  const g = ac.createGain(), t = ac.currentTime; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start();
+}
+const now = () => ac ? ac.currentTime : 0;
+const sfx = {
+  till: () => { noise(0.12, 0.5, 600); tone(110, now(), 0.1, 'triangle', 0.2, 60); },
+  water: () => noise(0.35, 0.25, 2500),
+  chop: () => { noise(0.08, 0.6, 1800); tone(180, now(), 0.08, 'square', 0.06, 120); },
+  fall: () => { noise(0.4, 0.5, 400); tone(140, now(), 0.4, 'triangle', 0.2, 50); },
+  pick: () => { tone(1200, now(), 0.06, 'square', 0.05); noise(0.08, 0.4, 3000); },
+  cut: () => noise(0.1, 0.3, 4000),
+  plant: () => tone(500, now(), 0.06, 'triangle', 0.15, 700),
+  harvest: () => { const t = now(); [660, 880, 1100].forEach((f, i) => tone(f, t + i * 0.05, 0.08, 'square', 0.05)); },
+  coin: () => { const t = now(); tone(988, t, 0.06, 'square', 0.05); tone(1319, t + 0.06, 0.12, 'square', 0.05); },
+  ship: () => { noise(0.15, 0.3, 800); tone(330, now(), 0.15, 'triangle', 0.15, 220); },
+  eat: () => { const t = now(); [300, 260, 320].forEach((f, i) => tone(f, t + i * 0.08, 0.06, 'square', 0.05)); },
+  error: () => tone(160, now(), 0.15, 'square', 0.05),
+  select: () => tone(700, now(), 0.03, 'square', 0.03),
+  sleep: () => { const t = now(); [523, 440, 392, 330, 262].forEach((f, i) => tone(f, t + i * 0.16, 0.3, 'triangle', 0.15)); },
+  morning: () => { const t = now(); [392, 523, 659, 784].forEach((f, i) => tone(f, t + i * 0.1, 0.2, 'triangle', 0.15)); },
+  cast: () => { noise(0.12, 0.2, 1600); tone(420, now() + 0.08, 0.12, 'sine', 0.18, 180); },
+  bite: () => { const t = now(); noise(0.14, 0.3, 2200); tone(920, t, 0.08, 'square', 0.08); tone(1240, t + 0.06, 0.12, 'square', 0.08); },
+  catch: () => { const t = now(); [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.06, 0.14, 'square', 0.06)); },
+  miss: () => { const t = now(); tone(320, t, 0.12, 'triangle', 0.18, 180); tone(210, t + 0.1, 0.18, 'triangle', 0.15, 130); }
+};
+// pastoral loop: C - Am - F - G
+const midi = m => 440 * Math.pow(2, (m - 69) / 12);
+const PROG = [[48, [60, 64, 67]], [45, [57, 60, 64]], [41, [57, 60, 65]], [43, [59, 62, 67]]];
+const ARP = [0, 1, 2, 1, 0, 1, 2, 1];
+const MEL = [72, -1, 76, -1, 79, -1, 76, 74, 72, -1, 69, -1, 72, -1, -1, -1, 77, -1, 76, -1, 74, -1, 72, -1, 74, -1, 71, -1, 67, -1, -1, -1];
+const MSTEP = 60 / 92 / 2;
+let musicOn = false, mStep = 0, mNext = 0;
+setInterval(() => {
+  if (!ac || !musicOn || ac.state !== 'running') return;
+  if (mNext < ac.currentTime - 0.1) mNext = ac.currentTime + 0.05;
+  while (mNext < ac.currentTime + 0.15) {
+    const bar = PROG[Math.floor(mStep / 8) % 4], s = mStep % 8, night = time >= 1200;
+    if (s === 0 || s === 4) tone(midi(bar[0]), mNext, MSTEP * 3.5, 'triangle', 0.12);
+    tone(midi(bar[1][ARP[s]] + (night ? 0 : 12)), mNext, MSTEP * 0.9, 'triangle', 0.035);
+    const m = MEL[mStep % 32]; if (m > 0 && !night) tone(midi(m), mNext, MSTEP * 1.6, 'square', 0.018);
+    mNext += MSTEP; mStep++;
+  }
+}, 25);
+function toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.5; muteBtn.textContent = muted ? '♪ SOUND OFF' : '♪ SOUND ON'; }
+muteBtn.addEventListener('click', () => { initAudio(); toggleMute(); });
+
+// ================================================================ game state
+let mode = 'title';
+let curMap = 'farm', maps = {};
+let ground, stat, obj, soil;
+let inv, sel = 0, gold, energy, day, time, rain, canMax, canWater, shipped;
+let timeAcc = 0, tick = 0, hasSave = false, passedOut = false, penalty = 0;
+const player = { x: 0, y: 0, dir: 0, anim: 0, moving: false, toolT: 0, toolId: null };
+let parts = [], toasts = [], drops = [];
+let shopSel = 0, dlgSel = 0, summary = null, fishState = null;
+const bugs = Array.from({ length: 10 }, () => ({ x: 64 + Math.random() * 500, y: 140 + Math.random() * 300, t: Math.random() * 100, vx: 0, vy: 0, col: ['#ff3e9d', '#00e5ff', '#ffd180', '#ff9ecb'][R(4)] }));
+const MAP_INFO = {
+  farm:   { name: 'VICE FARM',      sub: 'Home' },
+  beach:  { name: 'VICE BEACH',     sub: 'Ocean Pier & Shells' },
+  woods:  { name: 'PALMETTO WOODS', sub: 'Timber & Shrooms' },
+  quarry: { name: 'NEON QUARRY',    sub: 'Stone & Crystals' }
+};
+const MAP_EXITS = {
+  farm: [
+    { x0: 38, x1: 39, y0: 6,  y1: 8,  to: 'beach',  tx: 2,  ty: 7,  dir: 3, label: 'BEACH' },
+    { x0: 18, x1: 20, y0: 30, y1: 31, to: 'woods',  tx: 19, ty: 2,  dir: 0, label: 'WOODS' },
+    { x0: 0,  x1: 1,  y0: 14, y1: 16, to: 'quarry', tx: 37, ty: 15, dir: 2, label: 'QUARRY' }
+  ],
+  beach: [
+    { x0: 0, x1: 1, y0: 6, y1: 8, to: 'farm', tx: 37, ty: 7, dir: 2, label: 'FARM' }
+  ],
+  woods: [
+    { x0: 18, x1: 20, y0: 0, y1: 1, to: 'farm', tx: 19, ty: 29, dir: 1, label: 'FARM' }
+  ],
+  quarry: [
+    { x0: 38, x1: 39, y0: 14, y1: 16, to: 'farm', tx: 2, ty: 15, dir: 3, label: 'FARM' }
+  ]
+};
+const MAP_SIGNS = {
+  farm: [
+    { x: FISH_SIGN.x, y: FISH_SIGN.y, label: 'FISH', msg: 'Fishing Dock: Equip the Rod & press Space at water!' },
+    { x: 35, y: 6, label: 'BEACH>', msg: 'East Trail -> Vice Beach (ocean pier & coral shells)' },
+    { x: 20, y: 28, label: 'WOODS', msg: 'South Trail -> Palmetto Woods (trees & glow shrooms)' },
+    { x: 3, y: 14, label: '<QUARRY', msg: 'West Trail -> Neon Quarry (rocks & neon crystals)' }
+  ],
+  beach: [
+    { x: 4, y: 6, label: '<FARM', msg: 'West Trail -> Vice Farm' },
+    { x: 17, y: 13, label: 'PIER', msg: 'Ocean Pier: Great spot for catching rare fish!' }
+  ],
+  woods: [
+    { x: 21, y: 3, label: 'FARM^', msg: 'North Trail -> Vice Farm' }
+  ],
+  quarry: [
+    { x: 35, y: 14, label: 'FARM>', msg: 'East Trail -> Vice Farm' }
+  ]
+};
+const MAP_LILIES = {
+  farm:   [[33, 21], [35, 22], [34, 25], [29, 25], [31, 20], [36, 24]],
+  beach:  [],
+  woods:  [[14, 22], [21, 24], [19, 25]],
+  quarry: [[10, 22], [12, 21]]
+};
+const MAP_FISH = {
+  farm:   Array.from({ length: 5 }, (_, i) => ({ x: (30 + (i % 3) * 2.2) * T, y: (21 + Math.floor(i / 3) * 4) * T, a: i * 1.5, t: i * 40 })),
+  beach:  Array.from({ length: 8 }, (_, i) => ({ x: (7 + i * 3.8) * T, y: (20 + (i % 3) * 3.5) * T, a: i, t: i * 33 })),
+  woods:  Array.from({ length: 4 }, (_, i) => ({ x: (15 + i * 2.2) * T, y: (23 + (i % 2) * 2) * T, a: i, t: i * 45 })),
+  quarry: Array.from({ length: 3 }, (_, i) => ({ x: (9 + i * 1.8) * T, y: (21 + (i % 2) * 2) * T, a: i, t: i * 50 }))
+};
+let pondFish = MAP_FISH.farm, LILIES = MAP_LILIES.farm;
+
+const grid = (v) => Array.from({ length: MH }, () => Array(MW).fill(v));
+const inB = (x, y) => x >= 0 && y >= 0 && x < MW && y < MH;
+const inRect = (x, y, r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+
+function buildMapGround(id) {
+  const g = grid(id === 'beach' ? G_SAND : G_GRASS), st = grid(0);
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    if (y === 0 || x <= 1 || x >= MW - 2 || y >= MH - 2) g[y][x] = G_FOREST;
+  }
+  if (id === 'farm') {
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+      if (((x - 32) / 5.5) ** 2 + ((y - 23) / 3.8) ** 2 < 1) g[y][x] = G_WATER;
+      if (inRect(x, y, HOUSE) || inRect(x, y, SHOP)) st[y][x] = 1;
+    }
+    st[BIN.y][BIN.x] = 1;
+    for (let x = 5; x <= MW - 1; x++) g[7][x] = G_PATH;
+    g[6][HOUSE.door.x] = G_PATH; g[6][SHOP.door.x] = G_PATH; g[6][BIN.x] = G_PATH;
+    for (let y = 8; y <= 23; y++) g[y][25] = G_PATH;
+    for (let y = 8; y <= MH - 1; y++) g[y][19] = G_PATH;
+    for (let y = 7; y <= 15; y++) g[y][4] = G_PATH;
+    for (let x = 0; x <= 4; x++) g[15][x] = G_PATH;
+    for (let y = DOCK.y; y < DOCK.y + DOCK.h; y++) for (let x = DOCK.x; x < DOCK.x + DOCK.w; x++) g[y][x] = G_DOCK;
+    // clear exit borders
+    for (let y = 6; y <= 8; y++) { g[y][38] = G_PATH; g[y][39] = G_PATH; }
+    for (let x = 18; x <= 20; x++) { g[30][x] = G_PATH; g[31][x] = G_PATH; }
+    for (let y = 14; y <= 16; y++) { g[y][0] = G_PATH; g[y][1] = G_PATH; }
+  } else if (id === 'beach') {
+    for (let y = 1; y <= 5; y++) for (let x = 2; x < MW - 2; x++) g[y][x] = G_GRASS;
+    for (let y = 15; y < MH; y++) for (let x = 2; x < MW - 2; x++) g[y][x] = G_WATER;
+    for (let x = 0; x <= 32; x++) g[7][x] = G_PATH;
+    for (let y = 7; y <= 14; y++) g[y][19] = G_PATH;
+    for (let y = 14; y <= 24; y++) for (let x = 18; x <= 21; x++) g[y][x] = G_DOCK;
+    for (let y = 6; y <= 8; y++) { g[y][0] = G_PATH; g[y][1] = G_PATH; }
+  } else if (id === 'woods') {
+    for (let y = 0; y <= 22; y++) g[y][19] = G_PATH;
+    for (let y = 19; y <= 27; y++) for (let x = 11; x <= 26; x++) {
+      if (((x - 18.5) / 7) ** 2 + ((y - 23.5) / 3.8) ** 2 < 1) g[y][x] = G_WATER;
+    }
+    for (let y = 19; y <= 22; y++) for (let x = 17; x <= 19; x++) g[y][x] = G_DOCK;
+    for (let x = 18; x <= 20; x++) { g[0][x] = G_PATH; g[1][x] = G_PATH; }
+  } else if (id === 'quarry') {
+    for (let x = 12; x < MW; x++) g[15][x] = G_PATH;
+    for (let y = 19; y <= 25; y++) for (let x = 7; x <= 14; x++) {
+      if (((x - 10.5) / 3.5) ** 2 + ((y - 22) / 2.8) ** 2 < 1) g[y][x] = G_WATER;
+    }
+    for (let y = 14; y <= 16; y++) { g[y][38] = G_PATH; g[y][39] = G_PATH; }
+  }
+  (MAP_SIGNS[id] || []).forEach(s => { st[s.y][s.x] = 1; });
+  return { id, ground: g, stat: st, obj: grid(null), soil: grid(null) };
+}
+function canPlaceObj(x, y, mapId = curMap) {
+  const m = maps[mapId]; if (!m || !inB(x, y)) return false;
+  const gg = m.ground[y][x];
+  if (mapId === 'beach' ? (gg !== G_SAND && gg !== G_GRASS) : gg !== G_GRASS) return false;
+  if (m.stat[y][x] || m.obj[y][x] || m.soil[y][x]) return false;
+  if (mapId === 'farm') {
+    return !(y >= 5 && y <= 8 && x >= 3 && x <= 39) &&
+      !(x >= 24 && x <= 26 && y >= 7 && y <= 24) &&
+      !(x >= 18 && x <= 20 && y >= 7) &&
+      !(y >= 14 && y <= 16 && x <= 5);
+  }
+  if (mapId === 'beach') return !(y >= 6 && y <= 8 && x <= 32) && !(x >= 17 && x <= 22 && y >= 7 && y <= 14);
+  if (mapId === 'woods') return !(x >= 17 && x <= 21 && y <= 22);
+  if (mapId === 'quarry') return !(y >= 14 && y <= 16 && x >= 11);
+  return true;
+}
+function populateMap(mapId) {
+  const m = maps[mapId]; m.obj = grid(null); m.soil = grid(null);
+  for (let y = 1; y < MH; y++) for (let x = 0; x < MW; x++) {
+    if (!canPlaceObj(x, y, mapId)) continue;
+    const r = Math.random();
+    if (mapId === 'farm') {
+      const farm = x >= 2 && x <= 25 && y >= 9 && y <= 29, starter = x >= 4 && x <= 10 && y >= 9 && y <= 12;
+      if (starter) continue;
+      if (farm) {
+        if (r < 0.05) m.obj[y][x] = { t: 'tree', hp: 5, v: R(2), shake: 0 };
+        else if (r < 0.14) m.obj[y][x] = { t: 'weed' };
+        else if (r < 0.20) m.obj[y][x] = { t: 'rock' };
+        else if (r < 0.25) m.obj[y][x] = { t: 'twig' };
+      } else if (r < 0.26) m.obj[y][x] = { t: 'tree', hp: 5, v: R(2), shake: 0 };
+      else if (r < 0.32) m.obj[y][x] = { t: 'weed' };
+    } else if (mapId === 'beach') {
+      if (m.ground[y][x] === G_GRASS && r < 0.24) m.obj[y][x] = { t: 'tree', hp: 5, v: 1, shake: 0 };
+      else if (m.ground[y][x] === G_SAND && r < 0.06) m.obj[y][x] = { t: 'shell' };
+      else if (m.ground[y][x] === G_SAND && r < 0.09) m.obj[y][x] = { t: 'twig' };
+    } else if (mapId === 'woods') {
+      if (r < 0.28) m.obj[y][x] = { t: 'tree', hp: 5, v: R(2), shake: 0 };
+      else if (r < 0.38) m.obj[y][x] = { t: 'weed' };
+      else if (r < 0.44) m.obj[y][x] = { t: 'twig' };
+      else if (r < 0.49) m.obj[y][x] = { t: 'shroom' };
+    } else if (mapId === 'quarry') {
+      if (r < 0.26) m.obj[y][x] = { t: 'rock' };
+      else if (r < 0.35) m.obj[y][x] = { t: 'crystal' };
+    }
+  }
+}
+function initAllMaps() {
+  maps = {};
+  for (const id of ['farm', 'beach', 'woods', 'quarry']) {
+    maps[id] = buildMapGround(id);
+    populateMap(id);
+  }
+  useMap('farm');
+}
+function useMap(id) {
+  curMap = id;
+  const m = maps[id];
+  ground = m.ground; stat = m.stat; obj = m.obj; soil = m.soil;
+  pondFish = MAP_FISH[id] || [];
+  LILIES = MAP_LILIES[id] || [];
+}
+function switchMap(id, tx, ty, dir) {
+  if (!maps[id]) return;
+  useMap(id);
+  player.x = tx * T + 8; player.y = ty * T + 12;
+  if (dir !== undefined) player.dir = dir;
+  player.toolT = 0; parts = [];
+  camX = Math.round(clamp(player.x - VW / 2, 0, MW * T - VW));
+  camY = Math.round(clamp(player.y - 8 - VH / 2, 0, MH * T - VH));
+  toast(MAP_INFO[id].name + ' — ' + MAP_INFO[id].sub);
+  if (id === 'beach') addQuestProgress('visit_beach', 1);
+  save();
+  sfx.select();
+}
+const QUEST_DEFS = [
+  { id: 'till_soil',     name: 'First Furrows',  desc: 'Till 4 soil tiles',             goal: 4,   reward: 120 },
+  { id: 'plant_seeds',   name: 'Vice Harvest',   desc: 'Plant 4 seeds',                 goal: 4,   reward: 100 },
+  { id: 'chop_wood',     name: 'Timber Run',     desc: 'Collect 10 Wood',               goal: 10,  reward: 150 },
+  { id: 'first_catch',   name: 'Dockside Catch', desc: 'Catch 2 fish',                  goal: 2,   reward: 180 },
+  { id: 'visit_beach',   name: 'Boardwalk Trip', desc: 'Visit Vice Beach',              goal: 1,   reward: 100 },
+  { id: 'forage_shells', name: 'Shell Hunter',   desc: 'Collect 3 Coral Shells',        goal: 3,   reward: 200 },
+  { id: 'forage_shrooms',name: 'Neon Forager',   desc: 'Collect 3 Glow Shrooms',        goal: 3,   reward: 220 },
+  { id: 'mine_crystals', name: 'Crystal Rush',   desc: 'Mine 3 Neon Crystals',          goal: 3,   reward: 300 },
+  { id: 'ship_gold',     name: 'Big Payday',     desc: 'Earn 500G shipping',            goal: 500, reward: 350 }
+];
+let quests = {}, questSel = 0;
+function initQuests() {
+  quests = {};
+  QUEST_DEFS.forEach(q => quests[q.id] = { p: 0, done: false, claimed: false });
+}
+function readyQuests() { return QUEST_DEFS.filter(q => quests[q.id] && quests[q.id].done && !quests[q.id].claimed).length; }
+function addQuestProgress(id, amt = 1) {
+  const def = QUEST_DEFS.find(q => q.id === id);
+  const st = quests[id]; if (!def || !st || st.done) return;
+  st.p = Math.min(def.goal, st.p + amt);
+  if (st.p >= def.goal) {
+    st.done = true;
+    toast(`Quest Complete: ${def.name}! (J to claim)`);
+    sfx.catch();
+  }
+}
+function claimQuest(id) {
+  const def = QUEST_DEFS.find(q => q.id === id);
+  const st = quests[id]; if (!def || !st || !st.done || st.claimed) return;
+  st.claimed = true; gold += def.reward;
+  toast(`Claimed +${def.reward}G for ${def.name}!`);
+  floatText(`+${def.reward}G`, player.x, player.y - 24, '#ffd180');
+  sfx.coin();
+  save();
+}
+function buildGround() { initAllMaps(); }
+function populate() {}
+const SLOT_COUNT = 3;
+const slotKey = i => `night_scape_slot_${i}`;
+let activeSlot = 1, saveSel = 0, saveFlash = 0, autoSaveAcc = 0, charSel = 0, charFromNew = false;
+const slotPreviewCache = {};
+function getSlotPreview(slot, c) {
+  const key = JSON.stringify(sanitizeChar(c));
+  if (!slotPreviewCache[slot] || slotPreviewCache[slot].key !== key) {
+    slotPreviewCache[slot] = { key, spr: buildPlayerSprites(c)[0][0] };
+  }
+  return slotPreviewCache[slot].spr;
+}
+function getSlotMeta(i) {
+  try {
+    const raw = localStorage.getItem(slotKey(i)); if (!raw) return null;
+    const d = JSON.parse(raw); if (!d) return null;
+    return {
+      slot: i, day: d.day || 1, time: d.time ?? 360, gold: d.gold ?? 0,
+      map: d.curMap || 'farm', savedAt: d.savedAt || 0,
+      char: sanitizeChar(d.char),
+      questsDone: d.quests ? Object.values(d.quests).filter(q => q.claimed).length : 0
+    };
+  } catch (e) { return null; }
+}
+function migrateLegacySave() {
+  try {
+    if (localStorage.getItem(slotKey(1))) return;
+    const old = localStorage.getItem(SAVE_KEY);
+    if (old) localStorage.setItem(slotKey(1), old);
+  } catch (e) {}
+}
+function pickLatestSlot() {
+  let best = 0, bestT = -1;
+  for (let i = 1; i <= SLOT_COUNT; i++) {
+    const m = getSlotMeta(i);
+    if (m && (m.savedAt >= bestT)) { bestT = m.savedAt; best = i; }
+  }
+  return best;
+}
+function deleteSlot(i) {
+  try { localStorage.removeItem(slotKey(i)); } catch (e) {}
+  delete slotPreviewCache[i];
+  if (i === activeSlot) hasSave = pickLatestSlot() > 0;
+}
+function newGame(slot = activeSlot, keepChar = false) {
+  activeSlot = slot;
+  if (!keepChar) rebuildPlayerSprites(defaultChar());
+  initAllMaps(); initQuests();
+  inv = Array(SLOTS).fill(null);
+  ['hoe', 'can', 'axe', 'pick', 'scythe', 'rod'].forEach((id, i) => inv[i] = { id, n: 1 });
+  inv[6] = { id: 'seed_parsnip', n: 15 };
+  sel = 0; gold = 500; energy = MAX_E; day = 1; time = 360; timeAcc = 0; rain = false; canMax = 40; canWater = 40; shipped = [];
+  fishState = null; placePlayerAtDoor(); parts = []; toasts = [];
+  save(true);
+}
+function placePlayerAtDoor() { useMap('farm'); player.x = HOUSE.door.x * T + 8; player.y = (HOUSE.door.y + 1) * T + 12; player.dir = 0; player.toolT = 0; }
+
+function serializeMap(id) {
+  const m = maps[id], objs = [], soils = [];
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    const o = m.obj[y][x], s = m.soil[y][x];
+    if (o) objs.push([x, y, o.t, o.hp || 0, o.v || 0]);
+    if (s) soils.push([x, y, s.w ? 1 : 0, s.c ? s.c.id : '', s.c ? s.c.d : 0]);
+  }
+  return { objs, soils };
+}
+function save(showMsg = false, slot = activeSlot) {
+  try {
+    const allMaps = {};
+    for (const id of Object.keys(maps)) allMaps[id] = serializeMap(id);
+    const fm = allMaps.farm;
+    const payload = JSON.stringify({
+      v: 2, savedAt: Date.now(), curMap, px: player.x, py: player.y, pdir: player.dir,
+      day, time, timeAcc, gold, inv, sel, canMax, canWater, rain, energy, shipped, char,
+      objs: fm.objs, soils: fm.soils, maps: allMaps, quests
+    });
+    localStorage.setItem(slotKey(slot), payload);
+    if (slot === 1) localStorage.setItem(SAVE_KEY, payload);
+    activeSlot = slot;
+    hasSave = true;
+    saveFlash = 110;
+    if (showMsg) toast(`Saved to Slot ${slot}.`);
+  } catch (e) {}
+}
+function load(slot = activeSlot) {
+  try {
+    const raw = localStorage.getItem(slotKey(slot)) || (slot === 1 ? localStorage.getItem(SAVE_KEY) : null);
+    if (!raw) return false;
+    const d = JSON.parse(raw); if (!d) return false;
+    initAllMaps(); initQuests();
+    rebuildPlayerSprites(d.char || defaultChar());
+    if (d.quests) {
+      QUEST_DEFS.forEach(q => { if (d.quests[q.id]) quests[q.id] = { p: d.quests[q.id].p || 0, done: !!d.quests[q.id].done, claimed: !!d.quests[q.id].claimed }; });
+    }
+    if (d.maps) {
+      for (const id of Object.keys(maps)) {
+        const md = d.maps[id]; if (!md) continue;
+        const m = maps[id]; m.obj = grid(null); m.soil = grid(null);
+        md.objs.forEach(([x, y, t, hp, v]) => {
+          if (!m.stat[y][x] && (m.ground[y][x] === G_GRASS || m.ground[y][x] === G_SAND)) m.obj[y][x] = { t, hp, v, shake: 0 };
+        });
+        md.soils.forEach(([x, y, w, id2, dd]) => {
+          if (!m.stat[y][x] && m.ground[y][x] === G_GRASS) m.soil[y][x] = { w: !!w, c: id2 ? { id: id2, d: dd } : null };
+        });
+      }
+    } else if (d.objs && d.soils) {
+      const m = maps.farm; m.obj = grid(null); m.soil = grid(null);
+      d.objs.forEach(([x, y, t, hp, v]) => { if (!m.stat[y][x] && m.ground[y][x] === G_GRASS) m.obj[y][x] = { t, hp, v, shake: 0 }; });
+      d.soils.forEach(([x, y, w, id2, dd]) => { if (!m.stat[y][x] && m.ground[y][x] === G_GRASS) m.soil[y][x] = { w: !!w, c: id2 ? { id: id2, d: dd } : null }; });
+    }
+    ({ day, gold, inv, canMax, canWater, rain, energy } = d);
+    if (!inv.some(s => s && s.id === 'rod')) {
+      const empty = inv.indexOf(null);
+      if (empty >= 0) inv[empty] = { id: 'rod', n: 1 };
+    }
+    time = typeof d.time === 'number' ? d.time : 360;
+    timeAcc = typeof d.timeAcc === 'number' ? d.timeAcc : 0;
+    shipped = Array.isArray(d.shipped) ? d.shipped : [];
+    sel = typeof d.sel === 'number' ? clamp(d.sel, 0, SLOTS - 1) : 0;
+    fishState = null;
+    activeSlot = slot;
+    if (d.curMap && maps[d.curMap] && typeof d.px === 'number' && typeof d.py === 'number') {
+      useMap(d.curMap);
+      player.x = d.px; player.y = d.py; player.dir = d.pdir || 0; player.toolT = 0;
+    } else {
+      placePlayerAtDoor();
+    }
+    camX = Math.round(clamp(player.x - VW / 2, 0, MW * T - VW));
+    camY = Math.round(clamp(player.y - 8 - VH / 2, 0, MH * T - VH));
+    return true;
+  } catch (e) { return false; }
+}
+
+// ================================================================ helpers
+function toast(txt) { toasts.push({ txt, life: 200 }); if (toasts.length > 4) toasts.shift(); }
+function floatText(txt, x, y, col = '#ffffff') { parts.push({ x, y, vx: 0, vy: -0.4, life: 50, txt, col, g: 0 }); }
+function bits(x, y, col, n, spread = 1.4) {
+  for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * spread * 2, vy: -Math.random() * 2, life: 18 + R(12), col, g: 0.12 });
+}
+function give(id, n) {
+  let s = inv.find(s => s && s.id === id && !ITEMS[id].tool);
+  if (!s) { const i = inv.indexOf(null); if (i < 0) { toast('Your inventory is full!'); sfx.error(); return false; } s = inv[i] = { id, n: 0 }; }
+  s.n += n; floatText(`+${n} ${ITEMS[id].name}`, player.x, player.y - 20, '#fff3a0');
+  if (id === 'wood') addQuestProgress('chop_wood', n);
+  else if (id === 'shell') addQuestProgress('forage_shells', n);
+  else if (id === 'shroom') addQuestProgress('forage_shrooms', n);
+  else if (id === 'crystal') addQuestProgress('mine_crystals', n);
+  return true;
+}
+function takeSelected(n = 1) { const s = inv[sel]; s.n -= n; if (s.n <= 0) inv[sel] = null; }
+function solid(x, y) {
+  if (!inB(x, y)) return true;
+  const g = ground[y][x];
+  return g === G_WATER || g === G_FOREST || !!stat[y][x] || !!obj[y][x];
+}
+function blocked(px, py) {
+  const x0 = Math.floor((px - 5) / T), x1 = Math.floor((px + 4) / T), y0 = Math.floor((py - 5) / T), y1 = Math.floor((py - 1) / T);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (solid(x, y)) return true;
+  return false;
+}
+const playerTile = () => ({ x: Math.floor(player.x / T), y: Math.floor((player.y - 3) / T) });
+const mouse = { x: 0, y: 0, active: false };
+let camX = 0, camY = 0;
+function targetTile() {
+  const pt = playerTile();
+  if (mouse.active) {
+    const mx = Math.floor((mouse.x + camX) / T), my = Math.floor((mouse.y + camY) / T);
+    if (Math.abs(mx - pt.x) <= 1 && Math.abs(my - pt.y) <= 1 && !(mx === pt.x && my === pt.y)) return { x: mx, y: my };
+  }
+  const d = DIRS[player.dir]; return { x: pt.x + d[0], y: pt.y + d[1] };
+}
+function faceToward(tx, ty) {
+  const pt = playerTile(), dx = tx - pt.x, dy = ty - pt.y;
+  if (dx !== 0 && Math.abs(dx) >= Math.abs(dy)) player.dir = dx > 0 ? 3 : 2; else if (dy !== 0) player.dir = dy > 0 ? 0 : 1;
+}
+const fmtTime = m => { const h24 = Math.floor(m / 60) % 24, mm = m % 60, ap = h24 < 12 ? 'AM' : 'PM', h = h24 % 12 || 12; return `${h}:${String(mm).padStart(2, '0')} ${ap}`; };
+const SEASONS = ['SPRING', 'SUMMER', 'FALL', 'WINTER'], WEEK = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const cropStage = c => { const d = CROPS[c.id]; return c.d >= d.days ? 4 : Math.min(3, Math.floor(c.d / d.days * 4)); };
+
+// ================================================================ actions
+function swing(id) { player.toolT = 16; player.toolId = id; }
+function doAction(tx, ty) {
+  if (player.toolT > 0) return;
+  if (curMap === 'farm') {
+    if (tx === HOUSE.door.x && ty === HOUSE.door.y) { mode = 'dialog'; dlgSel = 0; sfx.select(); return; }
+    if (tx === SHOP.door.x && ty === SHOP.door.y) { mode = 'shop'; shopSel = 0; sfx.select(); return; }
+  }
+  const sign = (MAP_SIGNS[curMap] || []).find(sg => sg.x === tx && sg.y === ty);
+  if (sign) { toast(sign.msg); sfx.select(); return; }
+  const slot = inv[sel], it = slot && ITEMS[slot.id];
+  if (curMap === 'farm' && tx === BIN.x && ty === BIN.y) {
+    if (slot && !it.tool && it.sell) {
+      shipped.push({ id: slot.id, n: slot.n }); toast(`Shipped ${slot.n} ${it.name}`); inv[sel] = null; sfx.ship();
+      bits(BIN.x * T + 8, BIN.y * T + 4, '#b07a40', 6);
+    } else { toast('Hold an item to ship it.'); sfx.error(); }
+    return;
+  }
+  if (!inB(tx, ty)) return;
+  const s = soil[ty][tx], o = obj[ty][tx];
+  if (s && s.c && cropStage(s.c) === 4) {
+    const def = CROPS[s.c.id];
+    if (give(s.c.id, def.yield || 1)) {
+      if (def.regrow) s.c.d = def.days - def.regrow; else s.c = null;
+      sfx.harvest(); bits(tx * T + 8, ty * T + 6, def.col, 8);
+    }
+    return;
+  }
+  if (o && (o.t === 'shell' || o.t === 'shroom')) {
+    if (give(o.t, 1)) { obj[ty][tx] = null; sfx.harvest(); bits(tx * T + 8, ty * T + 8, o.t === 'shell' ? '#ff7eb6' : '#00e5ff', 8); }
+    return;
+  }
+  if (o && o.t === 'weed' && it && it.tool) {
+    swing(slot.id); obj[ty][tx] = null; sfx.cut(); bits(tx * T + 8, ty * T + 8, '#3ec7a5', 8);
+    if (Math.random() < 0.6) give('fiber', 1);
+    return;
+  }
+  if (!it) return;
+  if (it.tool) return useTool(slot.id, tx, ty, s, o);
+  if (it.seed) {
+    if (s && !s.c) { s.c = { id: it.seed, d: 0 }; takeSelected(); sfx.plant(); bits(tx * T + 8, ty * T + 10, '#5e3a1a', 4, 0.6); addQuestProgress('plant_seeds', 1); }
+    else if (!s) { toast('Seeds need tilled soil. Use the hoe first.'); sfx.error(); }
+    return;
+  }
+  if (it.food) {
+    if (energy >= MAX_E) { toast("You're not hungry right now."); return; }
+    energy = Math.min(MAX_E, energy + it.food); floatText(`+${it.food} ENERGY`, player.x, player.y - 20, '#9df59d');
+    toast(`Ate ${it.name}.`); takeSelected(); sfx.eat();
+  }
+}
+function useTool(id, tx, ty, s, o) {
+  const cost = { hoe: 2, can: 1, axe: 2, pick: 2, scythe: 0, rod: 4 }[id];
+  if (cost > 0 && energy < cost) { toast("You're too exhausted. Eat something or sleep."); sfx.error(); return; }
+  const g = ground[ty][tx], cx = tx * T + 8, cy = ty * T + 8;
+  if (id === 'rod') {
+    if (g === G_WATER) { energy = Math.max(0, energy - cost); startFishing(tx, ty); }
+    else { swing(id); toast('Cast your rod into water.'); sfx.error(); }
+    return;
+  }
+  swing(id);
+  let used = false;
+  if (id === 'hoe') {
+    if (g === G_GRASS && curMap !== 'quarry' && !o && !s && !stat[ty][tx]) { soil[ty][tx] = { w: rain, c: null }; used = true; sfx.till(); bits(cx, cy, '#633045', 6); addQuestProgress('till_soil', 1); }
+  } else if (id === 'can') {
+    if (g === G_WATER) { canWater = canMax; sfx.water(); toast('Watering can refilled.'); bits(cx, cy, '#7cf7ff', 10); }
+    else if (s) {
+      if (canWater <= 0) { toast('Your can is empty. Refill it at water.'); sfx.error(); }
+      else { canWater--; s.w = true; used = true; sfx.water(); bits(cx, cy, '#00e5ff', 8, 0.8); }
+    }
+  } else if (id === 'axe') {
+    if (o && o.t === 'tree') {
+      o.hp--; o.shake = 14; used = true; sfx.chop(); bits(cx, cy, '#b06478', 5);
+      if (o.hp <= 0) { obj[ty][tx] = null; sfx.fall(); bits(cx, cy - 12, '#3ec7a5', 16, 2); give('wood', 5 + R(4)); }
+    } else if (o && o.t === 'twig') { obj[ty][tx] = null; used = true; sfx.chop(); bits(cx, cy, '#b8717c', 6); give('wood', 1); }
+  } else if (id === 'pick') {
+    if (o && o.t === 'rock') { obj[ty][tx] = null; used = true; sfx.pick(); bits(cx, cy, '#c99ab5', 8); give('stone', 1 + (Math.random() < 0.3 ? 1 : 0)); }
+    else if (o && o.t === 'crystal') { obj[ty][tx] = null; used = true; sfx.pick(); bits(cx, cy, '#00e5ff', 12, 1.8); give('crystal', 1); if (Math.random() < 0.4) give('stone', 1); }
+    else if (s && !s.c) { soil[ty][tx] = null; used = true; sfx.till(); }
+  }
+  if (used) energy = Math.max(0, energy - cost);
+}
+
+function pickFish() {
+  const entries = Object.entries(FISH);
+  const weight = (id, f) => curMap === 'beach' && (id === 'bass' || id === 'trout') ? f.weight * 2.5 : f.weight;
+  const total = entries.reduce((a, [id, f]) => a + weight(id, f), 0);
+  let r = Math.random() * total;
+  for (const [id, f] of entries) { r -= weight(id, f); if (r <= 0) return id; }
+  return 'carp';
+}
+function startFishing(tx, ty) {
+  faceToward(tx, ty);
+  const d = DIRS[player.dir];
+  let bx = tx, by = ty;
+  // cast slightly farther out if there's more water
+  if (inB(tx + d[0], ty + d[1]) && ground[ty + d[1]][tx + d[0]] === G_WATER) { bx = tx + d[0]; by = ty + d[1]; }
+  fishState = {
+    phase: 'cast', t: 18, bobX: bx * T + 8, bobY: by * T + 8,
+    wait: 85 + R(145), biteT: 0, fishId: null,
+    barY: 60, barV: 0, fishY: 50, fishTarget: 35, progress: 0.3, holding: false
+  };
+  mode = 'fishing';
+  sfx.cast();
+}
+function endFishing(msg) {
+  if (msg) toast(msg);
+  fishState = null;
+  mode = 'play';
+}
+function updateFishing() {
+  const fs = fishState; if (!fs) { mode = 'play'; return; }
+  if (pressed.Escape) { endFishing(); return; }
+  fs.t++;
+  if (fs.phase === 'cast') {
+    if (fs.t >= 30) {
+      fs.phase = 'wait'; fs.t = 0;
+      bits(fs.bobX, fs.bobY, '#bfe6ff', 8, 1.0);
+    }
+    return;
+  }
+  if (fs.phase === 'wait') {
+    if (pUse()) { endFishing('Reeled in too early.'); sfx.miss(); return; }
+    if (fs.t >= fs.wait) {
+      fs.phase = 'bite'; fs.t = 0; fs.biteT = 80; fs.fishId = pickFish();
+      sfx.bite(); bits(fs.bobX, fs.bobY, '#ffffff', 10, 1.4);
+    }
+    return;
+  }
+  if (fs.phase === 'bite') {
+    fs.biteT--;
+    if (pUse()) {
+      fs.phase = 'reel'; fs.t = 0;
+      fs.barY = 58; fs.barV = 0; fs.fishY = 52; fs.fishTarget = 20 + R(50); fs.progress = 0.32;
+      sfx.select();
+      return;
+    }
+    if (fs.biteT <= 0) { sfx.miss(); endFishing('The fish got away...'); }
+    return;
+  }
+  if (fs.phase === 'reel') {
+    const def = FISH[fs.fishId];
+    const up = keys.Space || keys.KeyC || keys.Enter || fs.holding;
+    const TRACK = 88, BAR_H = 22;
+    fs.barV += up ? -0.18 : 0.14;
+    fs.barV = clamp(fs.barV, -2.2, 2.2);
+    fs.barY += fs.barV;
+    if (fs.barY < 0) { fs.barY = 0; fs.barV = Math.max(0, fs.barV * -0.2); }
+    if (fs.barY > TRACK - BAR_H) { fs.barY = TRACK - BAR_H; fs.barV = Math.min(0, fs.barV * -0.2); }
+
+    if (Math.random() < def.erratic || Math.abs(fs.fishY - fs.fishTarget) < 2) {
+      fs.fishTarget = 4 + R(TRACK - 14);
+    }
+    const diff = fs.fishTarget - fs.fishY;
+    fs.fishY += clamp(diff * 0.08, -def.speed, def.speed);
+    fs.fishY = clamp(fs.fishY, 2, TRACK - 8);
+
+    const inside = fs.fishY + 3 >= fs.barY && fs.fishY + 3 <= fs.barY + BAR_H;
+    fs.progress = clamp(fs.progress + (inside ? 0.0085 : -0.0055), 0, 1);
+
+    if (fs.progress >= 1) {
+      const id = fs.fishId, name = FISH[id].name;
+      if (give(id, 1)) { toast(`Caught a ${name}!`); floatText(`CAUGHT ${name}!`, player.x, player.y - 26, '#ffe066'); addQuestProgress('first_catch', 1); }
+      bits(fs.bobX, fs.bobY, FISH[id].col, 12, 1.8);
+      sfx.catch();
+      endFishing();
+    } else if (fs.progress <= 0) {
+      sfx.miss();
+      endFishing('The fish escaped!');
+    }
+  }
+}
+
+const SHOP_LIST = () => {
+  const l = Object.keys(CROPS).map(k => ({ id: 'seed_' + k, price: CROPS[k].price, desc: `${CROPS[k].days} days${CROPS[k].regrow ? ', regrows' : ''}` }));
+  l.push({ id: 'salad', price: 120, desc: '+60 energy' });
+  if (canMax < 70) l.push({ id: 'upgrade', name: 'Large Watering Can', price: 600, desc: 'holds 70 water' });
+  l.push({ id: 'leave', name: 'Leave', price: 0 });
+  return l;
+};
+function buy(item, qty) {
+  if (item.id === 'leave') { mode = 'play'; return; }
+  if (item.id === 'upgrade') qty = 1;
+  if (gold < item.price * qty) { toast('Not enough gold.'); sfx.error(); return; }
+  if (item.id === 'upgrade') { canMax = 70; canWater = 70; gold -= item.price; sfx.coin(); toast('Your watering can now holds 70!'); shopSel = 0; return; }
+  if (give(item.id, qty)) { gold -= item.price * qty; sfx.coin(); }
+}
+
+function goToBed(out) {
+  passedOut = out; penalty = 0;
+  if (out) { penalty = Math.min(1000, Math.floor(gold * 0.1)); gold -= penalty; }
+  const agg = {};
+  shipped.forEach(s => agg[s.id] = (agg[s.id] || 0) + s.n);
+  const lines = Object.entries(agg).map(([id, n]) => ({ id, n, g: ITEMS[id].sell * n }));
+  const total = lines.reduce((a, l) => a + l.g, 0);
+  gold += total;
+  if (total > 0) addQuestProgress('ship_gold', total);
+  summary = { day, lines, total };
+  mode = 'summary'; musicOn = false; sfx.sleep();
+}
+function startNewDay() {
+  day++; time = 360; timeAcc = 0;
+  energy = passedOut ? Math.floor(MAX_E / 2) : MAX_E;
+  const wasRain = rain;
+  rain = day > 2 && Math.random() < (wasRain ? 0.35 : 0.2);
+  for (const id of Object.keys(maps)) {
+    const m = maps[id];
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+      const s = m.soil[y][x]; if (!s) continue;
+      if (s.c && s.w) s.c.d++;
+      s.w = rain;
+    }
+    let n = id === 'farm' ? 3 + R(5) : 3 + R(4);
+    for (let i = 0; i < 160 && n > 0; i++) {
+      const x = 2 + R(MW - 4), y = 2 + R(MH - 4);
+      if (!canPlaceObj(x, y, id)) continue;
+      if (id === 'farm') m.obj[y][x] = Math.random() < 0.8 ? { t: 'weed' } : { t: 'twig' };
+      else if (id === 'beach' && m.ground[y][x] === G_SAND) m.obj[y][x] = { t: 'shell' };
+      else if (id === 'woods') m.obj[y][x] = Math.random() < 0.65 ? { t: 'shroom' } : { t: 'twig' };
+      else if (id === 'quarry') m.obj[y][x] = Math.random() < 0.5 ? { t: 'crystal' } : { t: 'rock' };
+      else continue;
+      n--;
+    }
+  }
+  shipped = []; placePlayerAtDoor(); parts = [];
+  mode = 'play'; save(); sfx.morning(); startMusic();
+  toast(rain ? "It's raining today. Your crops are watered!" : 'Good morning! Game saved.');
+  if (passedOut) toast(`You passed out and lost ${penalty}G.`);
+}
+function startMusic() { if (ac) { musicOn = true; mNext = ac.currentTime + 0.05; } }
+
+// ================================================================ input
+const keys = {}, pressed = {};
+const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Enter', 'Escape', 'Minus', 'Equal'];
+addEventListener('keydown', e => {
+  if (GAME_KEYS.includes(e.code)) e.preventDefault();
+  if (!e.repeat) pressed[e.code] = true;
+  keys[e.code] = true; initAudio();
+  if (/^(Arrow|Key[WASD])/.test(e.code)) mouse.active = false;
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+const toCanvas = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * VW, y: (e.clientY - r.top) / r.height * VH }; };
+cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { Object.assign(mouse, toCanvas(e)); mouse.active = true; } });
+cv.addEventListener('pointerleave', () => { mouse.active = false; if (fishState) fishState.holding = false; });
+cv.addEventListener('pointerup', () => { if (fishState) fishState.holding = false; });
+cv.addEventListener('pointercancel', () => { if (fishState) fishState.holding = false; });
+cv.addEventListener('pointerdown', e => { e.preventDefault(); cv.focus(); initAudio(); const p = toCanvas(e); Object.assign(mouse, p); if (e.pointerType === 'mouse') mouse.active = true; click(p.x, p.y); });
+cv.addEventListener('wheel', e => { if (mode !== 'play') return; e.preventDefault(); sel = (sel + (e.deltaY > 0 ? 1 : -1) + SLOTS) % SLOTS; sfx.select(); }, { passive: false });
+document.querySelectorAll('[data-key]').forEach(b => {
+  const k = b.dataset.key;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); initAudio(); keys[k] = true; pressed[k] = true; mouse.active = false; });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, e => { e.preventDefault(); keys[k] = false; }));
+});
+if (matchMedia('(pointer: coarse)').matches) { const t = document.getElementById('touch'); t.classList.remove('hidden'); t.classList.add('flex'); }
+document.getElementById('saveBtn').addEventListener('click', () => {
+  initAudio();
+  if (mode !== 'title') { save(true); sfx.select(); }
+  else toast('Start or load a save first.');
+  cv.focus();
+});
+document.getElementById('savesBtn').addEventListener('click', () => {
+  initAudio();
+  saveSel = Math.max(0, activeSlot - 1);
+  mode = 'saves';
+  sfx.select();
+  cv.focus();
+});
+document.getElementById('styleBtn').addEventListener('click', () => {
+  initAudio();
+  if (mode !== 'title') { charFromNew = false; charSel = 0; mode = 'char'; sfx.select(); }
+  else toast('Start or load a save first.');
+  cv.focus();
+});
+document.getElementById('newBtn').addEventListener('click', () => {
+  if (confirm(`Start a brand new farm in Slot ${activeSlot}? Its save will be overwritten.`)) {
+    initAudio(); newGame(activeSlot); charFromNew = true; charSel = 0; mode = 'char'; sfx.select(); cv.focus();
+  }
+});
+
+// UI geometry
+const HB = { x0: (VW - SLOTS * 18) / 2, y0: VH - 20 };
+const SHOPP = { x: 90, y: 24, w: 220, h: 184 };
+const QUESTP = { x: 64, y: 18, w: 272, h: 204 };
+const SAVEP = { x: 70, y: 38, w: 260, h: 164 };
+const CHARP = { x: 68, y: 24, w: 264, h: 192 };
+function stepChar(key, dir) {
+  const n = CHAR_OPTS[key].length;
+  const next = { ...char, [key]: (char[key] + dir + n) % n };
+  rebuildPlayerSprites(next);
+  sfx.select();
+}
+function randomChar() {
+  const next = {};
+  for (const r of CHAR_ROWS) next[r.key] = R(CHAR_OPTS[r.key].length);
+  rebuildPlayerSprites(next);
+  sfx.select();
+}
+function finishChar() {
+  save(true);
+  mode = 'play';
+  startMusic();
+  if (charFromNew) { charFromNew = false; toast('Welcome to Night Scape!'); }
+  else toast(`Style saved to Slot ${activeSlot}.`);
+  sfx.coin();
+}
+function openOrCreateSlot(slot) {
+  const ok = load(slot);
+  if (ok) {
+    toast(`Loaded Slot ${slot} (Day ${day}).`);
+    mode = 'play'; startMusic(); sfx.select();
+  } else {
+    newGame(slot);
+    charFromNew = true; charSel = 0; mode = 'char'; sfx.select();
+  }
+}
+function click(x, y) {
+  if (mode === 'title') { pressed.Space = true; return; }
+  if (mode === 'summary') { startNewDay(); return; }
+  if (mode === 'char') {
+    if (x < CHARP.x || x > CHARP.x + CHARP.w || y < CHARP.y || y > CHARP.y + CHARP.h) { finishChar(); return; }
+    // RANDOM & SAVE buttons
+    const by = CHARP.y + CHARP.h - 24;
+    if (y >= by && y < by + 16) {
+      if (x >= CHARP.x + 14 && x <= CHARP.x + 86) { randomChar(); return; }
+      if (x >= CHARP.x + CHARP.w - 110 && x <= CHARP.x + CHARP.w - 14) { finishChar(); return; }
+    }
+    // option rows
+    const rx = CHARP.x + 100;
+    CHAR_ROWS.forEach((row, i) => {
+      const ry = CHARP.y + 26 + i * 19;
+      if (y >= ry && y < ry + 16 && x >= rx) {
+        charSel = i;
+        if (x < rx + 76) stepChar(row.key, -1);
+        else stepChar(row.key, 1);
+      }
+    });
+    return;
+  }
+  if (mode === 'saves') {
+    if (x < SAVEP.x || x > SAVEP.x + SAVEP.w || y < SAVEP.y || y > SAVEP.y + SAVEP.h) { mode = hasSave || day ? 'play' : 'title'; return; }
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      const ry = SAVEP.y + 24 + i * 36;
+      if (y >= ry && y < ry + 32) {
+        saveSel = i;
+        const slot = i + 1;
+        // delete button on the right if slot exists
+        if (getSlotMeta(slot) && x >= SAVEP.x + SAVEP.w - 36 && x <= SAVEP.x + SAVEP.w - 8) {
+          if (confirm(`Delete Save Slot ${slot}?`)) { deleteSlot(slot); sfx.select(); toast(`Deleted Slot ${slot}.`); }
+        } else {
+          openOrCreateSlot(slot);
+        }
+        return;
+      }
+    }
+    return;
+  }
+  if (mode === 'fishing') {
+    if (fishState) {
+      if (fishState.phase === 'reel') fishState.holding = true;
+      else pressed.Space = true;
+    }
+    return;
+  }
+  if (mode === 'dialog') {
+    const py = VH - 64;
+    if (y >= py + 22 && y < py + 34) { if (x < VW / 2) { goToBed(false); } else { mode = 'play'; } }
+    return;
+  }
+  if (mode === 'shop') {
+    const list = SHOP_LIST(), i = Math.floor((y - SHOPP.y - 22) / 18);
+    if (x < SHOPP.x || x > SHOPP.x + SHOPP.w || y < SHOPP.y || y > SHOPP.y + SHOPP.h) { mode = 'play'; return; }
+    if (i >= 0 && i < list.length) { shopSel = i; buy(list[i], 1); }
+    return;
+  }
+  if (mode === 'quests') {
+    if (x < QUESTP.x || x > QUESTP.x + QUESTP.w || y < QUESTP.y || y > QUESTP.y + QUESTP.h) { mode = 'play'; return; }
+    const i = Math.floor((y - QUESTP.y - 22) / 19);
+    if (i >= 0 && i < QUEST_DEFS.length) { questSel = i; claimQuest(QUEST_DEFS[i].id); }
+    return;
+  }
+  // play
+  if (x >= 6 && x <= 62 && y >= 22 && y <= 36) { mode = 'quests'; sfx.select(); return; }
+  if (y >= HB.y0 && y < HB.y0 + 18) {
+    const i = Math.floor((x - HB.x0) / 18);
+    if (i >= 0 && i < SLOTS) { sel = i; sfx.select(); return; }
+  }
+  const tx = Math.floor((x + camX) / T), ty = Math.floor((y + camY) / T), pt = playerTile();
+  if (Math.abs(tx - pt.x) <= 1 && Math.abs(ty - pt.y) <= 1 && !(tx === pt.x && ty === pt.y)) { faceToward(tx, ty); doAction(tx, ty); }
+}
+
+// ================================================================ update
+const kUp = () => keys.ArrowUp || keys.KeyW, kDown = () => keys.ArrowDown || keys.KeyS;
+const kLeft = () => keys.ArrowLeft || keys.KeyA, kRight = () => keys.ArrowRight || keys.KeyD;
+const pUse = () => pressed.Space || pressed.KeyC || pressed.Enter;
+
+function update() {
+  tick++;
+  if (saveFlash > 0) saveFlash--;
+  if (pressed.KeyM) toggleMute();
+  updateParts();
+  if (mode === 'title') {
+    if (pressed.KeyL) { saveSel = Math.max(0, activeSlot - 1); mode = 'saves'; sfx.select(); return; }
+    if (pUse()) {
+      const latest = pickLatestSlot();
+      if (pressed.KeyN || !latest || !load(latest)) {
+        newGame(latest || 1); charFromNew = true; charSel = 0; mode = 'char'; sfx.select(); return;
+      }
+      mode = 'play'; startMusic(); toast(day === 1 && time === 360 ? 'Welcome to Night Scape!' : `Resumed Slot ${activeSlot} — Day ${day}.`);
+    } else if (pressed.KeyN) { newGame(1); charFromNew = true; charSel = 0; mode = 'char'; sfx.select(); }
+    return;
+  }
+  if (mode === 'char') {
+    if (pressed.ArrowUp || pressed.KeyW) { charSel = (charSel - 1 + CHAR_ROWS.length) % CHAR_ROWS.length; sfx.select(); }
+    if (pressed.ArrowDown || pressed.KeyS) { charSel = (charSel + 1) % CHAR_ROWS.length; sfx.select(); }
+    if (pressed.ArrowLeft || pressed.KeyA) stepChar(CHAR_ROWS[charSel].key, -1);
+    if (pressed.ArrowRight || pressed.KeyD) stepChar(CHAR_ROWS[charSel].key, 1);
+    if (pressed.KeyR) randomChar();
+    if (pressed.Escape || pressed.KeyU || pUse()) finishChar();
+    return;
+  }
+  if (mode === 'saves') {
+    if (pressed.ArrowUp || pressed.KeyW) { saveSel = (saveSel - 1 + SLOT_COUNT) % SLOT_COUNT; sfx.select(); }
+    if (pressed.ArrowDown || pressed.KeyS) { saveSel = (saveSel + 1) % SLOT_COUNT; sfx.select(); }
+    if (pressed.Escape || pressed.KeyL) { mode = 'play'; sfx.select(); return; }
+    if (pUse()) openOrCreateSlot(saveSel + 1);
+    return;
+  }
+  if (mode === 'summary') { if (pUse()) startNewDay(); return; }
+  if (mode === 'fishing') {
+    updateFishing();
+    updateBugs();
+    if (++timeAcc >= 210) {
+      timeAcc = 0; time += 10;
+      if (time === 1440) toast("It's getting very late. Head to bed!");
+      if (time >= 1560) { fishState = null; toast('You passed out from exhaustion...'); return goToBed(true); }
+    }
+    toasts.forEach(t => t.life--); toasts = toasts.filter(t => t.life > 0);
+    return;
+  }
+  if (mode === 'dialog') {
+    if (pressed.ArrowLeft || pressed.KeyA || pressed.ArrowRight || pressed.KeyD) { dlgSel ^= 1; sfx.select(); }
+    if (pressed.KeyY) return goToBed(false);
+    if (pressed.KeyN || pressed.Escape) { mode = 'play'; return; }
+    if (pUse()) { if (dlgSel === 0) goToBed(false); else mode = 'play'; }
+    return;
+  }
+  if (mode === 'shop') {
+    const list = SHOP_LIST();
+    if (pressed.ArrowUp || pressed.KeyW) { shopSel = (shopSel - 1 + list.length) % list.length; sfx.select(); }
+    if (pressed.ArrowDown || pressed.KeyS) { shopSel = (shopSel + 1) % list.length; sfx.select(); }
+    shopSel = Math.min(shopSel, list.length - 1);
+    if (pressed.Escape || pressed.KeyX) mode = 'play';
+    else if (pUse()) buy(list[shopSel], (keys.ShiftLeft || keys.ShiftRight) ? 5 : 1);
+    return;
+  }
+  if (mode === 'quests') {
+    if (pressed.ArrowUp || pressed.KeyW) { questSel = (questSel - 1 + QUEST_DEFS.length) % QUEST_DEFS.length; sfx.select(); }
+    if (pressed.ArrowDown || pressed.KeyS) { questSel = (questSel + 1) % QUEST_DEFS.length; sfx.select(); }
+    if (pressed.Escape || pressed.KeyJ || pressed.KeyX) { mode = 'play'; sfx.select(); }
+    else if (pUse()) claimQuest(QUEST_DEFS[questSel].id);
+    return;
+  }
+
+  // ---- play
+  if (pressed.KeyJ) { mode = 'quests'; sfx.select(); return; }
+  if (pressed.KeyL) { saveSel = Math.max(0, activeSlot - 1); mode = 'saves'; sfx.select(); return; }
+  if (pressed.KeyU) { charFromNew = false; charSel = 0; mode = 'char'; sfx.select(); return; }
+  if (pressed.KeyK) { save(true); sfx.select(); }
+  if (++autoSaveAcc >= 1800) { autoSaveAcc = 0; save(false); }
+  const slotKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal'];
+  slotKeys.forEach((k, i) => { if (pressed[k]) { sel = i; sfx.select(); } });
+  if (pressed.KeyQ) { sel = (sel - 1 + SLOTS) % SLOTS; sfx.select(); }
+  if (pressed.KeyE) { sel = (sel + 1) % SLOTS; sfx.select(); }
+
+  if (player.toolT > 0) player.toolT--;
+  let dx = 0, dy = 0;
+  if (player.toolT === 0) {
+    dx = (kRight() ? 1 : 0) - (kLeft() ? 1 : 0); dy = (kDown() ? 1 : 0) - (kUp() ? 1 : 0);
+  }
+  player.moving = !!(dx || dy);
+  if (player.moving) {
+    if (dx) player.dir = dx > 0 ? 3 : 2; else player.dir = dy > 0 ? 0 : 1;
+    if (dx && dy) { player.dir = dy > 0 ? 0 : 1; if (Math.abs(dx)) player.dir = dx > 0 ? 3 : 2; }
+    const sp = 1.3 / (dx && dy ? Math.SQRT2 : 1);
+    const nx = player.x + dx * sp; if (!blocked(nx, player.y)) player.x = nx;
+    const ny = player.y + dy * sp; if (!blocked(player.x, ny)) player.y = ny;
+    player.anim += 1;
+    const pt = playerTile();
+    const ex = (MAP_EXITS[curMap] || []).find(e => pt.x >= e.x0 && pt.x <= e.x1 && pt.y >= e.y0 && pt.y <= e.y1);
+    if (ex) { switchMap(ex.to, ex.tx, ex.ty, ex.dir); return; }
+  } else player.anim = 0;
+
+  if (pUse()) { const t = targetTile(); doAction(t.x, t.y); }
+
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { const o = obj[y][x]; if (o && o.shake > 0) o.shake--; }
+
+  // clock: 10 in-game minutes every 3.5s
+  if (++timeAcc >= 210) {
+    timeAcc = 0; time += 10;
+    if (time === 1440) toast("It's getting very late. Head to bed!");
+    if (time >= 1560) { toast('You passed out from exhaustion...'); return goToBed(true); }
+  }
+  // camera
+  camX = Math.round(clamp(player.x - VW / 2, 0, MW * T - VW));
+  camY = Math.round(clamp(player.y - 8 - VH / 2, 0, MH * T - VH));
+  toasts.forEach(t => t.life--); toasts = toasts.filter(t => t.life > 0);
+  updateBugs();
+}
+function updateParts() { for (const q of parts) { q.x += q.vx; q.y += q.vy; q.vy += q.g; q.life--; } parts = parts.filter(q => q.life > 0); }
+function updateBugs() {
+  for (const b of bugs) {
+    b.t++; b.vx += (Math.random() - 0.5) * 0.1; b.vy += (Math.random() - 0.5) * 0.1;
+    b.vx = clamp(b.vx, -0.5, 0.5); b.vy = clamp(b.vy, -0.4, 0.4);
+    b.x += b.vx; b.y += b.vy;
+    if (b.x < 40 || b.x > MW * T - 40) b.vx *= -1;
+    if (b.y < 40 || b.y > MH * T - 40) b.vy *= -1;
+  }
+}
+
+// ================================================================ render
+function drawCrop(x, y, c) {
+  const st = cropStage(c), def = CROPS[c.id], L1 = '#1f7a6d', L2 = '#4ad9b4';
+  const px = (a, b, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x + a, y + b, w, h); };
+  if (st === 0) { px(5, 9, 1, 1, '#ffd180'); px(9, 10, 1, 1, '#ffd180'); px(7, 12, 1, 1, '#e09a72'); return; }
+  if (st === 1) { px(7, 8, 1, 5, L1); px(5, 7, 2, 1, L2); px(8, 6, 2, 1, L2); return; }
+  if (c.id === 'blueberry' && st >= 3) {
+    px(3, 4, 10, 9, L1); px(4, 3, 8, 2, L2); px(2, 6, 3, 4, L2); px(11, 6, 3, 4, L2); px(5, 5, 6, 3, L2);
+    if (st === 4) [[4, 6], [8, 5], [11, 8], [6, 9], [9, 10], [3, 9]].forEach(([a, b]) => { px(a, b, 2, 2, '#2d7be8'); px(a, b, 1, 1, '#7cf7ff'); });
+    return;
+  }
+  if (st === 2) { px(7, 6, 2, 7, L1); px(4, 6, 3, 2, L2); px(9, 4, 3, 2, L2); px(5, 3, 2, 2, L2); return; }
+  px(7, 4, 2, 9, L1); px(3, 5, 4, 3, L2); px(9, 3, 4, 3, L2); px(5, 1, 3, 3, L2); px(4, 9, 3, 2, L1); px(9, 8, 3, 2, L1);
+  if (st === 4) {
+    if (c.id === 'parsnip') { px(5, 10, 6, 4, def.col); px(6, 14, 4, 1, def.dark); px(7, 1, 2, 1, '#ffe9c2'); }
+    if (c.id === 'potato') { px(4, 2, 2, 2, '#ff9ecb'); px(10, 3, 2, 2, '#ff9ecb'); px(5, 2, 1, 1, '#ff3e9d'); px(4, 11, 4, 3, def.col); px(9, 11, 3, 3, def.col); }
+    if (c.id === 'cauliflower') { px(3, 4, 10, 7, '#fff2eb'); px(4, 3, 8, 1, '#ffe6dc'); px(5, 5, 1, 1, '#d99aa5'); px(9, 6, 1, 1, '#d99aa5'); px(7, 8, 1, 1, '#d99aa5'); }
+    if ((tick >> 4) % 6 === 0) px(12, 1, 1, 1, '#00e5ff');
+  }
+}
+function drawObjLow(o, x, y) {
+  const px = (a, b, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x + a, y + b, w, h); };
+  if (o.t === 'rock') {
+    px(2, 12, 12, 3, 'rgba(26,12,46,0.45)');
+    px(3, 6, 10, 8, '#6e5c82'); px(4, 5, 7, 1, '#8c74a3'); px(4, 6, 5, 2, '#c99ab5');
+    px(4, 6, 2, 1, '#ffd180'); px(3, 13, 10, 1, '#3b2852'); px(11, 8, 2, 5, '#4c3663');
+  } else if (o.t === 'twig') {
+    px(3, 11, 10, 2, 'rgba(26,12,46,0.35)');
+    px(3, 10, 10, 2, '#693448'); px(3, 10, 10, 1, '#b8717c'); px(5, 8, 2, 2, '#693448');
+    px(9, 12, 3, 1, '#3b1830'); px(11, 8, 1, 2, '#b8717c');
+  } else if (o.t === 'weed') {
+    px(3, 12, 10, 2, '#143d3d'); px(4, 8, 2, 6, '#1f6e64'); px(7, 5, 2, 9, '#2b917d');
+    px(10, 9, 2, 5, '#1f6e64'); px(7, 5, 2, 1, '#ff5ea2'); px(4, 8, 1, 1, '#57e3be'); px(11, 9, 1, 1, '#ffd180');
+  } else if (o.t === 'shell') {
+    px(3, 12, 10, 2, 'rgba(26,12,46,0.3)');
+    px(4, 8, 8, 4, '#ff7eb6'); px(5, 6, 6, 3, '#ff9ecb'); px(6, 5, 4, 2, '#ffd180');
+    px(5, 8, 1, 4, '#d9367d'); px(8, 7, 1, 5, '#d9367d'); px(10, 8, 1, 4, '#d9367d');
+  } else if (o.t === 'shroom') {
+    px(4, 12, 8, 2, 'rgba(26,12,46,0.35)');
+    px(6, 8, 4, 5, '#ffe6dc'); px(7, 8, 1, 5, '#c99ab5');
+    px(4, 5, 8, 4, '#ff3e9d'); px(5, 4, 6, 1, '#ff7eb6');
+    px(5, 6, 2, 1, '#00e5ff'); px(9, 5, 2, 1, '#00e5ff'); px(8, 7, 1, 1, '#ffd180');
+  } else if (o.t === 'crystal') {
+    px(3, 12, 10, 3, 'rgba(26,12,46,0.45)');
+    px(7, 2, 2, 4, '#7cf7ff'); px(6, 4, 4, 8, '#00e5ff');
+    px(4, 7, 3, 6, '#ff3e9d'); px(9, 6, 3, 7, '#b84aff');
+    px(7, 5, 1, 5, '#ffffff'); px(5, 8, 1, 3, '#ffb3d6');
+  }
+}
+function drawTree(o, x, y) {
+  const sx = o.shake > 0 ? Math.round(Math.sin(o.shake * 1.3) * 1.5) : 0;
+  ctx.fillStyle = 'rgba(26,10,48,0.38)'; ctx.fillRect(x + 1, y + 12, 14, 4);
+  ctx.fillStyle = '#4f2745'; ctx.fillRect(x + 6, y + 2, 4, 13);
+  ctx.fillStyle = '#b06478'; ctx.fillRect(x + 6, y + 2, 1, 13);
+  ctx.fillStyle = '#2d1230'; ctx.fillRect(x + 5, y + 14, 6, 2);
+  ctx.drawImage(CANOPY[o.v || 0], x - 6 + sx, y - 22);
+}
+function drawPlayer() {
+  const x = Math.round(player.x - camX), y = Math.round(player.y - camY);
+  ctx.fillStyle = 'rgba(26,10,48,0.4)'; ctx.fillRect(x - 5, y - 2, 10, 3);
+  const frame = player.moving ? (Math.floor(player.anim / 9) % 2 ? 1 : 2) : 0;
+  const img = PS[player.dir][frame];
+  const tool = player.toolT > 0 && ICON[player.toolId];
+  const behind = tool && player.dir === 1;
+  const drawTool = () => {
+    const up = player.toolT > 8, off = [[-6, up ? -14 : -4], [-6, up ? -30 : -22], [up ? -14 : -18, -14], [up ? 2 : 6, -14]][player.dir];
+    ctx.drawImage(player.dir === 2 ? flip(tool) : tool, x + off[0], y + off[1]);
+  };
+  if (behind) drawTool();
+  ctx.drawImage(img, x - 6, y - 16);
+  if (tool && !behind) drawTool();
+}
+function drawWorld() {
+  const tx0 = Math.floor(camX / T), ty0 = Math.floor(camY / T), tx1 = tx0 + Math.ceil(VW / T), ty1 = ty0 + Math.ceil(VH / T);
+  const wf = (tick >> 5) % 2;
+  for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
+    if (!inB(x, y)) continue;
+    const g = ground[y][x], sx = x * T - camX, sy = y * T - camY;
+    if (g === G_GRASS) {
+      if (curMap === 'quarry') ctx.drawImage(QUARRY_TILE[hash(x, y) < 0.5 ? 0 : 1], sx, sy);
+      else ctx.drawImage(GRASS[hash(x, y) < 0.08 ? 3 : Math.floor(hash(y, x) * 3)], sx, sy);
+    }
+    else if (g === G_SAND) ctx.drawImage(SAND[hash(x, y) < 0.25 ? 1 : 0], sx, sy);
+    else if (g === G_PATH) ctx.drawImage(PATH, sx, sy);
+    else if (g === G_FOREST) ctx.drawImage(FOREST[hash(x, y) < 0.5 ? 0 : 1], sx, sy);
+    else if (g === G_DOCK) {
+      ctx.drawImage(DOCK_TILE, sx, sy);
+      if (inB(x, y + 1) && ground[y + 1][x] === G_WATER) {
+        ctx.fillStyle = '#381830'; ctx.fillRect(sx + 1, sy + T - 1, 3, 5); ctx.fillRect(sx + T - 4, sy + T - 1, 3, 5);
+        ctx.fillStyle = 'rgba(0,229,255,0.45)'; ctx.fillRect(sx + 1, sy + T + 3, 3, 1); ctx.fillRect(sx + T - 4, sy + T + 3, 3, 1);
+      }
+      const edgeX = (curMap === 'farm' && x === DOCK.x + DOCK.w - 1 && (y === DOCK.y || y === DOCK.y + DOCK.h - 1)) ||
+        (curMap === 'beach' && y === 24 && (x === 18 || x === 21)) ||
+        (curMap === 'woods' && y === 22 && (x === 17 || x === 19));
+      if (edgeX) {
+        ctx.fillStyle = '#4f2242'; ctx.fillRect(sx + T - 3, sy - 6, 3, 10);
+        ctx.fillStyle = '#00e5ff'; ctx.fillRect(sx + T - 3, sy - 6, 3, 2);
+        ctx.fillStyle = '#ffd180'; ctx.fillRect(sx + T - 2, sy - 5, 1, 1);
+      }
+    }
+    else if (g === G_WATER) {
+      ctx.drawImage(WATER[(wf + x + y) % 2], sx, sy);
+      const foam = wf ? '#bffaff' : '#85f2ff';
+      if (!inB(x, y - 1) || (ground[y - 1][x] !== G_WATER && ground[y - 1][x] !== G_DOCK)) {
+        ctx.fillStyle = '#f2b89e'; ctx.fillRect(sx, sy, T, 2);
+        ctx.fillStyle = foam; ctx.fillRect(sx, sy + 2, T, 1);
+        ctx.fillStyle = '#066d85'; ctx.fillRect(sx, sy + 3, T, 1);
+      }
+      if (ground[y + 1] && ground[y + 1][x] !== G_WATER && ground[y + 1][x] !== G_DOCK) {
+        ctx.fillStyle = '#f2b89e'; ctx.fillRect(sx, sy + T - 1, T, 1);
+        ctx.fillStyle = foam; ctx.fillRect(sx, sy + T - 2, T, 1);
+      }
+      if (ground[y][x - 1] !== G_WATER && ground[y][x - 1] !== G_DOCK) {
+        ctx.fillStyle = '#f2b89e'; ctx.fillRect(sx, sy, 1, T);
+        ctx.fillStyle = foam; ctx.fillRect(sx + 1, sy, 1, T);
+      }
+      if (ground[y][x + 1] !== G_WATER && ground[y][x + 1] !== G_DOCK) {
+        ctx.fillStyle = '#f2b89e'; ctx.fillRect(sx + T - 1, sy, 1, T);
+        ctx.fillStyle = foam; ctx.fillRect(sx + T - 2, sy, 1, T);
+      }
+    }
+    const s = soil[y][x];
+    if (s) { ctx.drawImage(s.w ? SOIL_W : SOIL, sx, sy); if (s.c) drawCrop(sx, sy, s.c); }
+    const o = obj[y][x];
+    if (o && o.t !== 'tree') drawObjLow(o, sx, sy);
+  }
+  // pond life: lily pads, lotus flowers & swimming fish shadows
+  LILIES.forEach(([lx, ly], idx) => {
+    if (ground[ly] && ground[ly][lx] === G_WATER) {
+      ctx.drawImage(idx % 3 === 0 ? LOTUS_IMG : LILY_IMG, lx * T + 3 - camX, ly * T + 3 - camY);
+    }
+  });
+  ctx.fillStyle = 'rgba(18,22,68,0.45)';
+  for (const f of pondFish) {
+    const fx = Math.round(f.x + Math.sin(tick * 0.015 + f.t) * 14 - camX);
+    const fy = Math.round(f.y + Math.cos(tick * 0.012 + f.t) * 8 - camY);
+    if (fx > -8 && fy > -8 && fx < VW + 8 && fy < VH + 8) {
+      const tx = Math.floor((fx + camX) / T), ty = Math.floor((fy + camY) / T);
+      if (inB(tx, ty) && ground[ty][tx] === G_WATER) {
+        ctx.fillRect(fx - 3, fy - 1, 6, 3);
+        const dir = Math.cos(tick * 0.015 + f.t) >= 0 ? -4 : 3;
+        ctx.fillRect(fx + dir, fy, 1, 2);
+      }
+    }
+  }
+  // glowing neon exit trail markers
+  const pulse = 0.4 + Math.sin(tick * 0.12) * 0.25;
+  ctx.fillStyle = `rgba(0,229,255,${pulse})`;
+  for (const ex of (MAP_EXITS[curMap] || [])) {
+    const mx = ((ex.x0 + ex.x1 + 1) / 2) * T - camX;
+    const my = ((ex.y0 + ex.y1 + 1) / 2) * T - camY;
+    ctx.fillRect(Math.round(mx - 4), Math.round(my - 4), 8, 8);
+  }
+  // target highlight
+  if (mode === 'play' && player.toolT === 0) {
+    const t = targetTile(), sx = t.x * T - camX, sy = t.y * T - camY, a = 0.55 + Math.sin(tick * 0.15) * 0.3;
+    ctx.strokeStyle = `rgba(0,229,255,${a})`; ctx.lineWidth = 1; ctx.strokeRect(sx + 0.5, sy + 0.5, T - 1, T - 1);
+  }
+  // y-sorted tall things
+  const list = [];
+  for (let y = ty0 - 1; y <= ty1 + 2; y++) for (let x = tx0 - 1; x <= tx1 + 1; x++) {
+    if (!inB(x, y)) continue; const o = obj[y][x];
+    if (o && o.t === 'tree') list.push({ y: (y + 1) * T, f: () => drawTree(o, x * T - camX, y * T - camY) });
+  }
+  if (curMap === 'farm') {
+    list.push({ y: (HOUSE.y + HOUSE.h) * T, f: () => ctx.drawImage(HOUSE_IMG, HOUSE.x * T - camX, HOUSE.y * T - camY) });
+    list.push({ y: (SHOP.y + SHOP.h) * T, f: () => { const sx = SHOP.x * T - camX, sy = SHOP.y * T - camY; ctx.drawImage(SHOP_IMG, sx, sy); text('SHOP', sx + 40, sy + 3, 1, '#00e5ff', 'center', '#ff3e9d'); } });
+    list.push({ y: (BIN.y + 1) * T, f: () => ctx.drawImage(BIN_IMG, BIN.x * T - camX, BIN.y * T - camY) });
+  }
+  (MAP_SIGNS[curMap] || []).forEach(sg => {
+    list.push({ y: (sg.y + 1) * T, f: () => { const sx = sg.x * T - camX, sy = sg.y * T - camY; ctx.drawImage(SIGN_IMG, sx, sy); text(sg.label, sx + 8, sy - 6, 1, '#00e5ff', 'center', '#261138'); } });
+  });
+  if (mode !== 'title') list.push({ y: player.y, f: drawPlayer });
+  list.sort((a, b) => a.y - b.y).forEach(e => e.f());
+
+  // fishing line & bobber
+  if (fishState) {
+    const px = Math.round(player.x - camX), py = Math.round(player.y - 10 - camY);
+    const tipX = px + [4, 4, -10, 10][player.dir], tipY = py + [2, -8, -4, -4][player.dir];
+    const bobDip = fishState.phase === 'bite' ? (tick % 8 < 4 ? 2 : 0) : Math.round(Math.sin(tick * 0.1) * 1);
+    const bx = Math.round(fishState.bobX - camX), by = Math.round(fishState.bobY - camY) + bobDip;
+    ctx.strokeStyle = '#ff9e7d'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px + [2, 2, -2, 2][player.dir], py + 2); ctx.lineTo(tipX, tipY); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,245,250,0.9)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(tipX, tipY); ctx.lineTo(bx, by); ctx.stroke();
+    // ripple
+    const rr = ((tick >> 2) % 10);
+    ctx.strokeStyle = `rgba(110,242,255,${0.65 - rr * 0.06})`;
+    ctx.strokeRect(bx - rr, by - Math.floor(rr / 2), rr * 2 + 1, rr + 1);
+    ctx.fillStyle = '#ff3e9d'; ctx.fillRect(bx - 2, by - 2, 4, 3);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(bx - 2, by - 2, 4, 1);
+    if (fishState.phase === 'bite') {
+      ctx.fillStyle = '#ffd180'; ctx.fillRect(px - 2, py - 22, 4, 7); ctx.fillRect(px - 2, py - 13, 4, 2);
+      ctx.fillStyle = '#261138'; ctx.fillRect(px - 1, py - 21, 2, 5); ctx.fillRect(px - 1, py - 12, 2, 1);
+      text('!', px, py - 28, 2, '#ffd180', 'center', '#ff3e9d');
+    }
+  }
+
+  // particles
+  for (const q of parts) {
+    if (q.txt) { text(q.txt, q.x - camX, q.y - camY, 1, q.col, 'center', '#261138'); continue; }
+    ctx.fillStyle = q.col; ctx.fillRect(Math.round(q.x - camX), Math.round(q.y - camY), 2, 2);
+  }
+}
+function darkness() {
+  if (time < 960) return 0;
+  if (time < 1200) return (time - 960) / 240 * 0.36;
+  return Math.min(0.64, 0.36 + (time - 1200) / 240 * 0.28);
+}
+function drawAtmosphere() {
+  const dk = darkness(), night = dk > 0.22;
+  // subtle golden-peach Vice City daylight warmth
+  if (dk < 0.25 && !rain) {
+    const wg = ctx.createLinearGradient(0, 0, 0, VH);
+    wg.addColorStop(0, 'rgba(255,158,100,0.08)');
+    wg.addColorStop(1, 'rgba(255,62,157,0.04)');
+    ctx.fillStyle = wg; ctx.fillRect(0, 0, VW, VH);
+  }
+  // butterflies by day, neon fireflies by night
+  for (const b of bugs) {
+    const x = Math.round(b.x - camX), y = Math.round(b.y - camY);
+    if (x < -4 || y < -4 || x > VW || y > VH) continue;
+    if (night) {
+      if (Math.sin(b.t * 0.05) > 0) {
+        const alt = b.t % 2 === 0;
+        ctx.fillStyle = alt ? 'rgba(0,229,255,0.32)' : 'rgba(255,62,157,0.32)'; ctx.fillRect(x - 1, y - 1, 3, 3);
+        ctx.fillStyle = alt ? '#9effff' : '#ffb3d6'; ctx.fillRect(x, y, 1, 1);
+      }
+    } else if (!rain) {
+      const f = (b.t >> 3) % 2; ctx.fillStyle = b.col; ctx.fillRect(x - 2, y - f, 2, 2 - f); ctx.fillRect(x + 1, y - f, 2, 2 - f); ctx.fillStyle = '#261138'; ctx.fillRect(x, y, 1, 2);
+    }
+  }
+  if (rain) {
+    ctx.fillStyle = 'rgba(30,16,64,0.28)'; ctx.fillRect(0, 0, VW, VH);
+    if (drops.length < 140) drops.push({ x: Math.random() * (VW + 60), y: -10 - Math.random() * VH, v: 4 + Math.random() * 2 });
+    ctx.fillStyle = 'rgba(130,240,255,0.58)';
+    for (const d of drops) { d.y += d.v; d.x -= d.v * 0.3; if (d.y > VH) { d.y = -8; d.x = Math.random() * (VW + 60); } ctx.fillRect(Math.round(d.x), Math.round(d.y), 1, 4); }
+  }
+  if (dk > 0) {
+    // GTA 6 sunset coral-magenta -> deep twilight violet gradient
+    const g = ctx.createLinearGradient(0, 0, 0, VH);
+    if (time < 1200) {
+      const a = Math.min(0.42, (time - 960) / 240 * 0.42);
+      g.addColorStop(0, `rgba(255,120,90,${a * 0.55})`);
+      g.addColorStop(0.55, `rgba(255,58,150,${a * 0.65})`);
+      g.addColorStop(1, `rgba(42,14,76,${a * 1.1})`);
+    } else {
+      g.addColorStop(0, `rgba(20,8,48,${dk})`);
+      g.addColorStop(0.65, `rgba(46,16,74,${dk * 0.92})`);
+      g.addColorStop(1, `rgba(120,24,96,${dk * 0.55})`);
+    }
+    ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+    // glowing neon windows, shop sign & dock lanterns
+    const glow = Math.min(1, dk * 2.2);
+    if (curMap === 'farm') {
+      const wins = [
+        [HOUSE.x * T + 12, HOUSE.y * T + 50, 16, 14, '255,180,100', '255,222,145'],
+        [HOUSE.x * T + 66, HOUSE.y * T + 50, 16, 14, '255,180,100', '255,222,145'],
+        [SHOP.x * T + 6, SHOP.y * T + 30, 12, 10, '0,229,255', '150,250,255'],
+        [SHOP.x * T + 62, SHOP.y * T + 30, 12, 10, '255,62,157', '255,170,215']
+      ];
+      for (const [wx, wy, w, h, outer, inner] of wins) {
+        const x = wx - camX, y = wy - camY;
+        ctx.fillStyle = `rgba(${outer},${0.14 * glow})`; ctx.fillRect(x - 9, y - 7, w + 18, h + 22);
+        ctx.fillStyle = `rgba(${outer},${0.2 * glow})`; ctx.fillRect(x - 3, y - 2, w + 6, h + 10);
+        ctx.fillStyle = `rgba(${inner},${0.88 * glow})`; ctx.fillRect(x, y, w, h);
+      }
+    }
+    const lanterns = curMap === 'farm' ? [
+      [(DOCK.x + DOCK.w - 1) * T + T - 2, DOCK.y * T - 4],
+      [(DOCK.x + DOCK.w - 1) * T + T - 2, (DOCK.y + DOCK.h - 1) * T - 4]
+    ] : curMap === 'beach' ? [
+      [18 * T + T - 2, 24 * T - 4], [21 * T + T - 2, 24 * T - 4]
+    ] : curMap === 'woods' ? [
+      [17 * T + T - 2, 22 * T - 4], [19 * T + T - 2, 22 * T - 4]
+    ] : [];
+    for (const [lx, ly] of lanterns) {
+      const x = lx - camX, y = ly - camY;
+      ctx.fillStyle = `rgba(0,229,255,${0.18 * glow})`; ctx.fillRect(x - 10, y - 8, 21, 19);
+      ctx.fillStyle = `rgba(0,229,255,${0.32 * glow})`; ctx.fillRect(x - 5, y - 4, 11, 11);
+      ctx.fillStyle = `rgba(255,235,190,${0.95 * glow})`; ctx.fillRect(x - 1, y - 1, 3, 3);
+    }
+  }
+}
+function panel(x, y, w, h) {
+  ctx.fillStyle = '#1b0b33'; ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+  ctx.fillStyle = '#ff3e9d'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+  ctx.fillStyle = '#fff0e6'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#f2c8d8'; ctx.fillRect(x, y + h - 2, w, 2);
+  ctx.fillStyle = '#00e5ff'; ctx.fillRect(x, y, w, 1);
+}
+function drawHUD() {
+  // location badge
+  const info = MAP_INFO[curMap] || MAP_INFO.farm;
+  const bw = info.name.length * 4 + 10;
+  panel(6, 5, bw, 13);
+  text(info.name, 11, 9, 1, DARK, 'left', null);
+
+  // quests button
+  const rdy = readyQuests();
+  panel(6, 22, 54, 13);
+  text('QUESTS (J)', 11, 26, 1, rdy > 0 ? '#c9347e' : DARK, 'left', null);
+  if (rdy > 0 && (tick >> 4) % 2 === 0) {
+    ctx.fillStyle = '#ff3e9d'; ctx.fillRect(55, 20, 7, 8);
+    text('!', 58, 21, 1, '#ffd180', 'center', null);
+  }
+  if (saveFlash > 0) {
+    ctx.globalAlpha = Math.min(1, saveFlash / 30);
+    panel(6, 39, 44, 11);
+    text(`SAVED S${activeSlot}`, 10, 42, 1, '#0097a7', 'left', null);
+    ctx.globalAlpha = 1;
+  }
+
+  // clock
+  const cx = VW - 80, cy = 5, cw = 74;
+  panel(cx, cy, cw, 34);
+  text(`${SEASONS[Math.floor((day - 1) / 28) % 4]} ${((day - 1) % 28) + 1}`, cx + 4, cy + 4, 1, DARK, 'left', null);
+  text(WEEK[(day - 1) % 7], cx + cw - 4, cy + 4, 1, '#c9347e', 'right', null);
+  if (rain) { ctx.fillStyle = '#7b6fa8'; ctx.fillRect(cx + 4, cy + 14, 9, 4); ctx.fillRect(cx + 6, cy + 12, 5, 2); ctx.fillStyle = '#00d9e6'; ctx.fillRect(cx + 5, cy + 19, 1, 2); ctx.fillRect(cx + 9, cy + 19, 1, 2); }
+  else if (time < 1140) { ctx.fillStyle = '#ff6e7f'; ctx.fillRect(cx + 5, cy + 13, 7, 7); ctx.fillRect(cx + 4, cy + 14, 9, 5); ctx.fillStyle = '#ffd180'; ctx.fillRect(cx + 6, cy + 14, 3, 2); }
+  else { ctx.fillStyle = '#c2f7ff'; ctx.fillRect(cx + 5, cy + 13, 6, 7); ctx.fillStyle = '#fff0e6'; ctx.fillRect(cx + 8, cy + 13, 4, 5); }
+  text(fmtTime(time), cx + cw - 4, cy + 15, 1, time >= 1440 ? '#e0245e' : DARK, 'right', null);
+  ctx.fillStyle = '#f2c8d8'; ctx.fillRect(cx + 3, cy + 23, cw - 6, 9);
+  ctx.fillStyle = '#ffbe3d'; ctx.fillRect(cx + 5, cy + 25, 5, 5); ctx.fillStyle = '#d96b43'; ctx.fillRect(cx + 7, cy + 26, 1, 3);
+  text(gold + 'G', cx + cw - 5, cy + 25, 1, DARK, 'right', null);
+
+  // energy
+  const ex = VW - 14, ey = VH - 78, eh = 56;
+  panel(ex, ey, 8, eh);
+  const r = energy / MAX_E, fh = Math.round((eh - 2) * r);
+  const eg = ctx.createLinearGradient(0, ey + eh - fh, 0, ey + eh);
+  if (r > 0.5) { eg.addColorStop(0, '#00e5ff'); eg.addColorStop(1, '#3ec7a5'); }
+  else if (r > 0.2) { eg.addColorStop(0, '#ffd180'); eg.addColorStop(1, '#ff6e7f'); }
+  else { eg.addColorStop(0, '#ff3e9d'); eg.addColorStop(1, '#b81d6d'); }
+  ctx.fillStyle = eg;
+  ctx.fillRect(ex + 1, ey + eh - 1 - fh, 6, fh);
+  text('E', ex + 4, ey - 9, 1, '#00e5ff', 'center', '#261138');
+
+  // hotbar
+  panel(HB.x0 - 1, HB.y0 - 1, SLOTS * 18, 18);
+  for (let i = 0; i < SLOTS; i++) {
+    const x = HB.x0 + i * 18, y = HB.y0;
+    ctx.fillStyle = '#e8c0d4'; ctx.fillRect(x, y, 16, 16);
+    ctx.fillStyle = '#fff5f0'; ctx.fillRect(x + 1, y + 1, 14, 14);
+    const s = inv[i];
+    if (s) {
+      ctx.drawImage(ICON[s.id], x + 2, y + 2);
+      if (s.id === 'can') { ctx.fillStyle = '#261138'; ctx.fillRect(x + 2, y + 14, 12, 1); ctx.fillStyle = '#00e5ff'; ctx.fillRect(x + 2, y + 14, Math.round(12 * canWater / canMax), 1); }
+      if (!ITEMS[s.id].tool && s.n > 1) text(String(s.n), x + 16, y + 10, 1, '#ffffff', 'right', '#261138');
+    }
+    if (i === sel) { ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2; ctx.strokeRect(x, y, 16, 16); }
+  }
+  const s = inv[sel];
+  if (s) {
+    const it = ITEMS[s.id];
+    let label = it.name;
+    if (s.id === 'can') label += ` ${canWater}/${canMax}`;
+    else if (it.sell && !it.tool) label += ` - ${it.sell}G`;
+    text(label, VW / 2, HB.y0 - 10, 1, '#ffffff', 'center');
+  }
+  // toasts
+  toasts.forEach((t, i) => {
+    const y = HB.y0 - 22 - (toasts.length - 1 - i) * 9;
+    ctx.globalAlpha = Math.min(1, t.life / 40);
+    const w = t.txt.length * 4 + 6;
+    ctx.fillStyle = 'rgba(30,20,12,0.6)'; ctx.fillRect(4, y - 2, w, 9);
+    text(t.txt, 7, y, 1, '#fff3d6', 'left', null);
+    ctx.globalAlpha = 1;
+  });
+}
+function drawShop() {
+  const { x, y, w, h } = SHOPP, list = SHOP_LIST();
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(0, 0, VW, VH);
+  panel(x, y, w, h);
+  text('GENERAL STORE', x + 6, y + 6, 1, DARK, 'left', null);
+  text(gold + 'G', x + w - 6, y + 6, 1, '#8a5a2b', 'right', null);
+  ctx.fillStyle = '#d9b77e'; ctx.fillRect(x + 4, y + 15, w - 8, 1);
+  list.forEach((it, i) => {
+    const ry = y + 22 + i * 18;
+    if (i === shopSel) { ctx.fillStyle = '#ffe9b8'; ctx.fillRect(x + 4, ry - 1, w - 8, 17); ctx.fillStyle = '#e04f3f'; ctx.fillRect(x + 4, ry - 1, 2, 17); }
+    if (it.id === 'leave') { text('LEAVE', x + 26, ry + 5, 1, DARK, 'left', null); return; }
+    ctx.drawImage(ICON[it.id], x + 9, ry + 2);
+    const name = it.name || ITEMS[it.id].name, afford = gold >= it.price;
+    text(name, x + 26, ry + 2, 1, DARK, 'left', null);
+    if (it.desc) text(it.desc, x + 26, ry + 9, 1, '#9a7650', 'left', null);
+    text(it.price + 'G', x + w - 8, ry + 5, 1, afford ? DARK : '#c0392b', 'right', null);
+  });
+  text('SPACE: BUY  SHIFT+SPACE: BUY 5  ESC: LEAVE', x + w / 2, y + h - 9, 1, '#8a5a2b', 'center', null);
+}
+function drawDialog() {
+  const x = 40, y = VH - 64, w = VW - 80, h = 38;
+  panel(x, y, w, h);
+  text('GO TO BED FOR THE NIGHT?', x + w / 2, y + 7, 1, DARK, 'center', null);
+  ['YES', 'NO'].forEach((o, i) => {
+    const bx = i === 0 ? x + w / 4 : x + w * 3 / 4;
+    if (dlgSel === i) { ctx.fillStyle = '#ffe9b8'; ctx.fillRect(bx - 18, y + 20, 36, 12); text('>', bx - 14, y + 23, 1, '#e04f3f', 'left', null); }
+    text(o, bx, y + 23, 1, DARK, 'center', null);
+  });
+}
+function drawSummary() {
+  const sg = ctx.createLinearGradient(0, 0, 0, VH);
+  sg.addColorStop(0, '#14082e'); sg.addColorStop(0.6, '#3a145c'); sg.addColorStop(1, '#c9347e');
+  ctx.fillStyle = sg; ctx.fillRect(0, 0, VW, VH);
+  for (let i = 0; i < 65; i++) {
+    if (Math.sin(tick * 0.05 + i) > -0.3) {
+      ctx.fillStyle = i % 5 === 0 ? '#00e5ff' : (i % 3 === 0 ? '#ffb3d6' : '#fff0e6');
+      ctx.fillRect(Math.floor(hash(i, 1) * VW), Math.floor(hash(1, i) * VH * 0.65), 1, 1);
+    }
+  }
+  const x = 90, y = 24, w = 220, h = 188;
+  panel(x, y, w, h);
+  text(`END OF DAY ${summary.day}`, x + w / 2, y + 7, 2, DARK, 'center', null);
+  text('SHIPPED ITEMS', x + 8, y + 26, 1, '#c9347e', 'left', null);
+  let ly = y + 36;
+  if (!summary.lines.length) { text('NOTHING SHIPPED TODAY', x + w / 2, ly + 4, 1, '#8c5e7d', 'center', null); ly += 14; }
+  summary.lines.slice(0, 8).forEach(l => {
+    ctx.drawImage(ICON[l.id], x + 8, ly - 3);
+    text(`${ITEMS[l.id].name} X${l.n}`, x + 24, ly, 1, DARK, 'left', null);
+    text(l.g + 'G', x + w - 8, ly, 1, DARK, 'right', null);
+    ly += 14;
+  });
+  ctx.fillStyle = '#ff3e9d'; ctx.fillRect(x + 6, y + h - 46, w - 12, 1);
+  text('TOTAL EARNED', x + 8, y + h - 40, 1, DARK, 'left', null);
+  text(summary.total + 'G', x + w - 8, y + h - 40, 1, '#0097a7', 'right', null);
+  if (passedOut) text(`PASSED OUT: -${penalty}G`, x + w / 2, y + h - 28, 1, '#e0245e', 'center', null);
+  if ((tick >> 5) % 2 === 0) text('PRESS SPACE OR TAP TO CONTINUE', x + w / 2, y + h - 14, 1, '#c9347e', 'center', null);
+}
+function drawTitle() {
+  const tg = ctx.createLinearGradient(0, 0, 0, VH);
+  tg.addColorStop(0, 'rgba(20,8,48,0.58)');
+  tg.addColorStop(0.55, 'rgba(138,34,114,0.34)');
+  tg.addColorStop(1, 'rgba(255,110,127,0.28)');
+  ctx.fillStyle = tg; ctx.fillRect(0, 0, VW, VH);
+  text('NIGHT', VW / 2, 50, 5, '#ffd180', 'center', '#ff2e93');
+  text('SCAPE', VW / 2, 82, 5, '#3ef2ff', 'center', '#3a1868');
+  if ((tick >> 5) % 2 === 0) text(hasSave ? 'PRESS SPACE OR TAP TO CONTINUE' : 'PRESS SPACE OR TAP TO START', VW / 2, 132, 1, '#fff0e6', 'center', '#261138');
+  if (hasSave) text(`PRESS L FOR SAVE SLOTS (ACTIVE: S${activeSlot})`, VW / 2, 146, 1, '#ff9ecb', 'center', '#261138');
+  else text('PRESS L FOR SAVE SLOTS', VW / 2, 146, 1, '#ff9ecb', 'center', '#261138');
+  text('PLANT  FISH  HARVEST  SELL', VW / 2, 170, 1, '#7cf7ff', 'center', '#261138');
+}
+function drawFishing() {
+  const fs = fishState; if (!fs) return;
+  if (fs.phase === 'wait') {
+    text('WAITING...', VW / 2, 18, 1, '#7cf7ff', 'center', '#261138');
+    return;
+  }
+  if (fs.phase === 'bite') {
+    text('HIT! PRESS SPACE!', VW / 2, 18, 1, '#ffd180', 'center', '#ff3e9d');
+    return;
+  }
+  if (fs.phase !== 'reel') return;
+  const TRACK = 88, BAR_H = 22;
+  const px = Math.round(clamp(player.x - camX + 20, 12, VW - 52));
+  const py = Math.round(clamp(player.y - camY - 62, 12, VH - 134));
+  // frame
+  panel(px, py, 30, TRACK + 14);
+  // water track
+  ctx.fillStyle = '#180d33'; ctx.fillRect(px + 4, py + 7, 14, TRACK);
+  ctx.fillStyle = '#075c78'; ctx.fillRect(px + 5, py + 8, 12, TRACK - 2);
+  // catch bar
+  const inside = fs.fishY + 3 >= fs.barY && fs.fishY + 3 <= fs.barY + BAR_H;
+  ctx.fillStyle = inside ? '#00e5ff' : '#2fb3a3';
+  ctx.fillRect(px + 5, py + 7 + Math.round(fs.barY), 12, BAR_H);
+  ctx.fillStyle = inside ? '#c2fcff' : '#7cf7ff';
+  ctx.fillRect(px + 6, py + 8 + Math.round(fs.barY), 3, BAR_H - 2);
+  // fish marker
+  const def = FISH[fs.fishId];
+  const fy = py + 7 + Math.round(fs.fishY);
+  ctx.fillStyle = '#261138'; ctx.fillRect(px + 7, fy - 1, 8, 8);
+  ctx.fillStyle = def.col; ctx.fillRect(px + 8, fy, 6, 6);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(px + 9, fy + 1, 2, 1);
+  ctx.fillStyle = def.fin; ctx.fillRect(px + 13, fy + 2, 2, 2);
+  // progress meter
+  ctx.fillStyle = '#261138'; ctx.fillRect(px + 21, py + 7, 6, TRACK);
+  const ph = Math.round(TRACK * fs.progress);
+  ctx.fillStyle = fs.progress > 0.65 ? '#00e5ff' : fs.progress > 0.3 ? '#ffd180' : '#ff3e9d';
+  ctx.fillRect(px + 22, py + 7 + TRACK - ph, 4, ph);
+  text('HOLD SPACE / CLICK', VW / 2, HB.y0 - 20, 1, '#fff0e6', 'center', '#261138');
+}
+function drawQuests() {
+  const { x, y, w, h } = QUESTP;
+  ctx.fillStyle = 'rgba(18,8,44,0.52)'; ctx.fillRect(0, 0, VW, VH);
+  panel(x, y, w, h);
+  const doneN = QUEST_DEFS.filter(q => quests[q.id] && quests[q.id].claimed).length;
+  text('QUEST JOURNAL', x + 8, y + 6, 1, DARK, 'left', null);
+  text(`${doneN}/${QUEST_DEFS.length} CLAIMED`, x + w - 8, y + 6, 1, '#c9347e', 'right', null);
+  ctx.fillStyle = '#ff3e9d'; ctx.fillRect(x + 4, y + 15, w - 8, 1);
+  QUEST_DEFS.forEach((def, i) => {
+    const st = quests[def.id] || { p: 0, done: false, claimed: false };
+    const ry = y + 22 + i * 19;
+    if (i === questSel) {
+      ctx.fillStyle = '#ffe3f1'; ctx.fillRect(x + 4, ry - 1, w - 8, 18);
+      ctx.fillStyle = '#00e5ff'; ctx.fillRect(x + 4, ry - 1, 2, 18);
+    }
+    text(def.name, x + 9, ry + 1, 1, st.claimed ? '#8c6e85' : DARK, 'left', null);
+    text(`${def.desc} (${st.p}/${def.goal})`, x + 9, ry + 9, 1, st.claimed ? '#a88ca3' : '#7a4f6e', 'left', null);
+    // mini progress bar
+    ctx.fillStyle = '#e8c0d4'; ctx.fillRect(x + w - 98, ry + 11, 40, 3);
+    ctx.fillStyle = st.done ? '#00e5ff' : '#ff3e9d';
+    ctx.fillRect(x + w - 98, ry + 11, Math.round(40 * (st.p / def.goal)), 3);
+    if (st.claimed) {
+      text('DONE', x + w - 8, ry + 5, 1, '#0097a7', 'right', null);
+    } else if (st.done) {
+      ctx.fillStyle = (tick >> 4) % 2 === 0 ? '#ff3e9d' : '#c9347e';
+      ctx.fillRect(x + w - 48, ry + 3, 41, 10);
+      text('CLAIM', x + w - 27, ry + 5, 1, '#fff0e6', 'center', null);
+    } else {
+      text(def.reward + 'G', x + w - 8, ry + 5, 1, '#c9347e', 'right', null);
+    }
+  });
+  text('SPACE / CLICK: CLAIM   J / ESC: CLOSE', x + w / 2, y + h - 8, 1, '#7a4f6e', 'center', null);
+}
+function drawSaves() {
+  const { x, y, w, h } = SAVEP;
+  ctx.fillStyle = 'rgba(18,8,44,0.58)'; ctx.fillRect(0, 0, VW, VH);
+  panel(x, y, w, h);
+  text('SAVE SLOTS', x + 8, y + 7, 1, DARK, 'left', null);
+  text(`ACTIVE: S${activeSlot}`, x + w - 8, y + 7, 1, '#c9347e', 'right', null);
+  ctx.fillStyle = '#ff3e9d'; ctx.fillRect(x + 4, y + 17, w - 8, 1);
+  for (let i = 0; i < SLOT_COUNT; i++) {
+    const slot = i + 1, ry = y + 24 + i * 36, meta = getSlotMeta(slot);
+    if (i === saveSel) {
+      ctx.fillStyle = '#ffe3f1'; ctx.fillRect(x + 6, ry, w - 12, 32);
+      ctx.fillStyle = '#00e5ff'; ctx.fillRect(x + 6, ry, 2, 32);
+    } else {
+      ctx.fillStyle = '#f7e6ee'; ctx.fillRect(x + 6, ry, w - 12, 32);
+    }
+    if (meta) {
+      const mName = (MAP_INFO[meta.map] || MAP_INFO.farm).name;
+      const spr = getSlotPreview(slot, meta.char);
+      ctx.fillStyle = '#261138'; ctx.fillRect(x + 11, ry + 5, 22, 22);
+      ctx.fillStyle = '#3c1e59'; ctx.fillRect(x + 12, ry + 6, 20, 20);
+      ctx.drawImage(spr, x + 16, ry + 8);
+      text(`SLOT ${slot}${slot === activeSlot ? ' *' : ''}`, x + 39, ry + 5, 1, DARK, 'left', null);
+      text(`DAY ${meta.day}  ${fmtTime(meta.time)}  ${meta.gold}G`, x + 39, ry + 14, 1, '#c9347e', 'left', null);
+      text(`${mName}  Q:${meta.questsDone}/${QUEST_DEFS.length}`, x + 39, ry + 23, 1, '#7a4f6e', 'left', null);
+      ctx.fillStyle = '#e0245e'; ctx.fillRect(x + w - 36, ry + 10, 26, 12);
+      text('DEL', x + w - 23, ry + 13, 1, '#fff0e6', 'center', null);
+    } else {
+      text(`SLOT ${slot} - EMPTY`, x + 13, ry + 8, 1, '#8c6e85', 'left', null);
+      text('PRESS SPACE / CLICK TO START', x + 13, ry + 19, 1, '#0097a7', 'left', null);
+    }
+  }
+  text('SPACE / CLICK: LOAD OR NEW   L / ESC: CLOSE', x + w / 2, y + h - 10, 1, '#7a4f6e', 'center', null);
+}
+function drawCharCreator() {
+  const { x, y, w, h } = CHARP;
+  ctx.fillStyle = 'rgba(18,8,44,0.6)'; ctx.fillRect(0, 0, VW, VH);
+  panel(x, y, w, h);
+  text(charFromNew ? `CREATE CHARACTER - SLOT ${activeSlot}` : `CHARACTER STYLE - SLOT ${activeSlot}`, x + 10, y + 7, 1, DARK, 'left', null);
+  ctx.fillStyle = '#ff3e9d'; ctx.fillRect(x + 4, y + 17, w - 8, 1);
+
+  // left live preview pedestal (animated rotation + walk cycle)
+  const px = x + 14, py = y + 28, pw = 72, ph = 114;
+  ctx.fillStyle = '#1b0b33'; ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+  const pg = ctx.createLinearGradient(0, py, 0, py + ph);
+  pg.addColorStop(0, '#2a124a'); pg.addColorStop(0.65, '#6b2069'); pg.addColorStop(1, '#ff6e7f');
+  ctx.fillStyle = pg; ctx.fillRect(px, py, pw, ph);
+  ctx.fillStyle = '#00e5ff'; ctx.fillRect(px + 12, py + 88, 48, 3);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px + 20, py + 84, 32, 5);
+  const dirSeq = [0, 3, 1, 2];
+  const pdir = dirSeq[Math.floor(tick / 90) % 4];
+  const pframe = Math.floor(tick / 14) % 2 ? 1 : 2;
+  const spr = PS[pdir][pframe];
+  ctx.drawImage(spr, px + 18, py + 28, spr.width * 3, spr.height * 3);
+  text(`SLOT ${activeSlot}`, px + pw / 2, py + 98, 1, '#fff0e6', 'center', '#261138');
+
+  // right option rows
+  const rx = x + 100;
+  CHAR_ROWS.forEach((row, i) => {
+    const ry = y + 26 + i * 19;
+    const active = i === charSel;
+    if (active) {
+      ctx.fillStyle = '#ffe3f1'; ctx.fillRect(rx - 4, ry - 1, 158, 16);
+      ctx.fillStyle = '#00e5ff'; ctx.fillRect(rx - 4, ry - 1, 2, 16);
+    }
+    text(row.label, rx + 2, ry + 5, 1, active ? DARK : '#5a3a5e', 'left', null);
+    text('<', rx + 68, ry + 5, 1, '#c9347e', 'center', null);
+    const val = CHAR_OPTS[row.key][char[row.key]];
+    if (row.key === 'style') {
+      text(val, rx + 106, ry + 5, 1, DARK, 'center', null);
+    } else {
+      ctx.fillStyle = '#261138'; ctx.fillRect(rx + 84, ry + 2, 44, 10);
+      ctx.fillStyle = val; ctx.fillRect(rx + 85, ry + 3, 42, 8);
+    }
+    text('>', rx + 144, ry + 5, 1, '#c9347e', 'center', null);
+  });
+
+  // buttons
+  const by = y + h - 24;
+  ctx.fillStyle = '#261138'; ctx.fillRect(x + 14, by, 72, 15);
+  ctx.fillStyle = '#5c2d7a'; ctx.fillRect(x + 15, by + 1, 70, 13);
+  text('RANDOM (R)', x + 50, by + 5, 1, '#fff0e6', 'center', null);
+
+  ctx.fillStyle = '#261138'; ctx.fillRect(x + w - 110, by, 96, 15);
+  ctx.fillStyle = '#ff3e9d'; ctx.fillRect(x + w - 109, by + 1, 94, 13);
+  text(charFromNew ? 'START FARM' : 'SAVE STYLE', x + w - 62, by + 5, 1, '#fff0e6', 'center', null);
+}
+function render() {
+  if (mode === 'summary') { drawSummary(); return; }
+  if (mode === 'title') { camX = Math.round((Math.sin(tick * 0.002) * 0.5 + 0.5) * (MW * T - VW)); camY = 60; }
+  ctx.fillStyle = '#160b2c'; ctx.fillRect(0, 0, VW, VH);
+  drawWorld(); drawAtmosphere();
+  if (mode === 'title') { drawTitle(); if (mode === 'saves') drawSaves(); return; }
+  drawHUD();
+  if (mode === 'fishing') drawFishing();
+  if (mode === 'shop') drawShop();
+  if (mode === 'quests') drawQuests();
+  if (mode === 'saves') drawSaves();
+  if (mode === 'char') drawCharCreator();
+  if (mode === 'dialog') drawDialog();
+}
+
+// ================================================================ boot
+migrateLegacySave();
+const _latest = pickLatestSlot();
+hasSave = _latest > 0;
+if (_latest > 0) activeSlot = _latest;
+if (!(hasSave && load(activeSlot))) { hasSave = false; activeSlot = 1; buildGround(); initQuests(); populate(); inv = Array(SLOTS).fill(null); gold = 500; energy = MAX_E; day = 1; time = 360; timeAcc = 0; rain = false; canMax = 40; canWater = 40; shipped = []; placePlayerAtDoor(); }
+
+const pauseIfHidden = () => {
+  if (document.hidden) { musicOn = false; if (mode !== 'title') save(false); }
+  else if (mode === 'play' || mode === 'shop' || mode === 'dialog' || mode === 'fishing' || mode === 'quests' || mode === 'saves' || mode === 'char') startMusic();
+};
+document.addEventListener('visibilitychange', pauseIfHidden);
+window.addEventListener('beforeunload', () => { if (mode !== 'title') save(false); });
+
+let last = performance.now(), acc = 0;
+const DT = 1000 / 60;
+function frame(t) {
+  acc += Math.min(100, t - last); last = t;
+  let stepped = false;
+  while (acc >= DT) { update(); acc -= DT; if (!stepped) { stepped = true; for (const k in pressed) delete pressed[k]; } }
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+cv.focus({ preventScroll: true });
+})();
+</script>
+</body>
+</html>

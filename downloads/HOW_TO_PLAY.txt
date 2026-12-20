@@ -1,0 +1,16 @@
+NIGHT SCAPE — Offline Edition
+=============================
+
+How to launch:
+1. Extract this zip folder (or open night_scape.html directly).
+2. Double-click night_scape.html to open it in any modern browser
+   (Chrome, Firefox, Edge, Safari). No installation or server needed!
+
+Controls:
+- WASD / Arrow Keys : Move
+- Space / C / Click : Use tool, fish, harvest, or talk
+- J                 : Open Quest Journal
+- 1 - 9             : Select hotbar item / tool
+
+Want online multiplayer & cloud saves?
+Play live at: https://night-scape-261753695697.europe-west2.run.app
