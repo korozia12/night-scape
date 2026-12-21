@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Scape</title>
+<style>
+  :root{--bg:#120826;--card:#1c0f38;--border:#3e2168;--fg:#fff0e6;--muted:#c7a8d4;--pink:#ff3e9d;--cyan:#00e5ff}
+  *{box-sizing:border-box}
+  body{background:radial-gradient(circle at top,#2b1055 0%,var(--bg) 60%);color:var(--fg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;padding:12px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  h1{margin:0;font-size:18px;letter-spacing:.25em;color:#ffd180;text-shadow:2px 2px 0 var(--pink)}
+  .sub{margin:2px 0 0;font-size:11px;color:var(--muted)}
+  .btns{display:flex;gap:6px;flex-wrap:wrap}
+  button{font:inherit;font-size:11px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--fg);cursor:pointer}
+  button:hover{border-color:var(--cyan);color:var(--cyan)}
+  .stage{border-radius:10px;overflow:hidden;border:2px solid var(--pink);box-shadow:0 12px 36px rgba(0,0,0,.45),0 0 24px rgba(0,229,255,.15);background:#160b2c}
+  #game{image-rendering:pixelated;image-rendering:crisp-edges;width:100%;height:auto;aspect-ratio:5/3;display:block;background:#160b2c;outline:none;touch-action:none}
+  .keys{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:11px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px}
+  .keys span{color:var(--cyan)}
+  .desc{font-size:11px;color:var(--muted);line-height:1.5;margin:0}
+  .desc b{color:#ffd180}
+  .badge{display:inline-block;padding:1px 6px;border-radius:999px;background:rgba(0,229,255,.15);color:var(--cyan);border:1px solid rgba(0,229,255,.35);font-size:10px;margin-left:6px}
+  #touch{display:none;justify-content:space-between;align-items:center;gap:12px;user-select:none}
+  #touch.show{display:flex}
+  .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;width:144px}
+  .tbtn{height:44px;touch-action:none;user-select:none}
+  .usebtn{width:76px;height:76px;border-radius:999px;background:var(--pink);color:#fff;font-weight:700;border-color:#ffd180}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>NIGHT SCAPE <span id="bootTag" class="badge">RUST/WASM</span></h1>
+      <p class="sub">Cozy retro coastal farming sim &bull; fast-launch WebAssembly engine</p>
+    </div>
+    <div class="btns">
+      <button id="saveBtn">SAVE</button>
+      <button id="savesBtn">SAVES</button>
+      <button id="styleBtn">STYLE</button>
+      <button id="muteBtn">&#9834; SOUND ON</button>
+      <button id="newBtn">NEW FARM</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="game" width="400" height="240" tabindex="0"></canvas>
+  </div>
+
+  <div id="touch">
+    <div class="dpad">
+      <span></span><button class="tbtn" data-bit="1">&#9650;</button><span></span>
+      <button class="tbtn" data-bit="4">&#9664;</button>
+      <button class="tbtn" data-bit="2">&#9660;</button>
+      <button class="tbtn" data-bit="8">&#9654;</button>
+    </div>
+    <button class="tbtn usebtn" data-bit="16">USE</button>
+  </div>
+
+  <div class="keys">
+    <div><span>MOVE</span> WASD / arrows</div>
+    <div><span>USE / TALK</span> Space, C or click</div>
+    <div><span>ITEMS</span> 1-9, 0, -, = &middot; wheel</div>
+    <div><span>QUESTS</span> J or click badge</div>
+  </div>
+  <p class="desc">
+    Explore <b>4 connected maps</b> from Vice Farm: <b>East trail</b> to <b>Vice Beach</b>, <b>South trail</b> to <b>Palmetto Woods</b>, or <b>West trail</b> to <b>Neon Quarry</b>.
+    Say hi to <b>Scarlett</b> along the Vice Farm path (or at Vice Beach in the afternoon) to chat, give gifts, and build friendship hearts!
+  </p>
+</div>
+
+<script>
+(() => {
+'use strict';
+const tBoot = performance.now();
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d', { alpha: false });
+const imgData = ctx.createImageData(400, 240);
+const bootTag = document.getElementById('bootTag');
+const muteBtn = document.getElementById('muteBtn');
+
+// --- Minimal Web Audio chiptune synth & SFX triggered by Rust ring buffer ---
+let ac = null, master = null, muted = false, musicOn = false, mStep = 0, mNext = 0;
+function initAudio() {
+  if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = muted ? 0 : 0.45; master.connect(ac.destination); } catch (_) { ac = null; }
+}
+function tone(f, t0, dur, type = 'square', vol = 0.08, f2 = null) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function noise(dur, vol, freq) {
+  if (!ac) return;
+  const len = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const s = ac.createBufferSource(); s.buffer = b;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+  const g = ac.createGain(), t = ac.currentTime; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start();
+}
+const now = () => ac ? ac.currentTime : 0;
+const playSfx = id => {
+  if (!ac) return;
+  const t = now();
+  switch (id) {
+    case 1: noise(0.12, 0.45, 600); tone(110, t, 0.1, 'triangle', 0.2, 60); break;
+    case 2: noise(0.32, 0.22, 2500); break;
+    case 3: noise(0.08, 0.5, 1800); tone(180, t, 0.08, 'square', 0.06, 120); break;
+    case 4: noise(0.4, 0.45, 400); tone(140, t, 0.4, 'triangle', 0.2, 50); break;
+    case 5: tone(1200, t, 0.06, 'square', 0.05); noise(0.08, 0.35, 3000); break;
+    case 6: noise(0.1, 0.28, 4000); break;
+    case 7: tone(500, t, 0.06, 'triangle', 0.14, 700); break;
+    case 8: [660, 880, 1100].forEach((f, i) => tone(f, t + i * 0.05, 0.08, 'square', 0.05)); break;
+    case 9: tone(988, t, 0.06, 'square', 0.05); tone(1319, t + 0.06, 0.12, 'square', 0.05); break;
+    case 10: noise(0.15, 0.28, 800); tone(330, t, 0.15, 'triangle', 0.14, 220); break;
+    case 11: [300, 260, 320].forEach((f, i) => tone(f, t + i * 0.08, 0.06, 'square', 0.05)); break;
+    case 12: tone(160, t, 0.15, 'square', 0.05); break;
+    case 13: tone(700, t, 0.03, 'square', 0.03); break;
+    case 14: [523, 440, 392, 330, 262].forEach((f, i) => tone(f, t + i * 0.16, 0.3, 'triangle', 0.14)); break;
+    case 15: [392, 523, 659, 784].forEach((f, i) => tone(f, t + i * 0.1, 0.2, 'triangle', 0.14)); break;
+    case 16: noise(0.12, 0.18, 1600); tone(420, t + 0.08, 0.12, 'sine', 0.16, 180); break;
+    case 17: noise(0.14, 0.28, 2200); tone(920, t, 0.08, 'square', 0.08); tone(1240, t + 0.06, 0.12, 'square', 0.08); break;
+    case 18: [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.06, 0.14, 'square', 0.06)); break;
+    case 19: tone(320, t, 0.12, 'triangle', 0.16, 180); tone(210, t + 0.1, 0.18, 'triangle', 0.14, 130); break;
+  }
+};
+const midi = m => 440 * Math.pow(2, (m - 69) / 12);
+const PROG = [[48, [60, 64, 67]], [45, [57, 60, 64]], [41, [57, 60, 65]], [43, [59, 62, 67]]];
+const ARP = [0, 1, 2, 1, 0, 1, 2, 1];
+const MEL = [72, -1, 76, -1, 79, -1, 76, 74, 72, -1, 69, -1, 72, -1, -1, -1, 77, -1, 76, -1, 74, -1, 72, -1, 74, -1, 71, -1, 67, -1, -1, -1];
+const MSTEP = 60 / 92 / 2;
+let wasm = null;
+setInterval(() => {
+  if (!ac || !musicOn || !wasm || ac.state !== 'running') return;
+  if (mNext < ac.currentTime - 0.1) mNext = ac.currentTime + 0.05;
+  const night = wasm.ns_is_night() !== 0;
+  while (mNext < ac.currentTime + 0.15) {
+    const bar = PROG[Math.floor(mStep / 8) % 4], s = mStep % 8;
+    if (s === 0 || s === 4) tone(midi(bar[0]), mNext, MSTEP * 3.5, 'triangle', 0.11);
+    tone(midi(bar[1][ARP[s]] + (night ? 0 : 12)), mNext, MSTEP * 0.9, 'triangle', 0.032);
+    const m = MEL[mStep % 32]; if (m > 0 && !night) tone(midi(m), mNext, MSTEP * 1.6, 'square', 0.016);
+    mNext += MSTEP; mStep++;
+  }
+}, 25);
+
+const slotKey = i => `night_scape_rs_slot_${i}`;
+const KEY_MAP = {
+  ArrowUp: 1, KeyW: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 4, KeyA: 4, ArrowRight: 8, KeyD: 8,
+  Space: 16, KeyC: 16, Enter: 16, Escape: 32, ShiftLeft: 64, ShiftRight: 64,
+  KeyJ: 128, KeyL: 256, KeyU: 512, KeyK: 1024, KeyQ: 2048, KeyE: 4096,
+  KeyR: 8192, KeyY: 16384, KeyN: 32768, KeyX: 65536
+};
+const SLOT_KEYS = ['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0','Minus','Equal'];
+const PREVENT = new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyW','KeyA','KeyS','KeyD','KeyC','Enter','Escape','Minus','Equal']);
+
+let keyMask = 0;
+const dec = new TextDecoder();
+const enc = new TextEncoder();
+
+async function loadWasm() {
+  const imports = {};
+  const b64 = window.__NS_WASM_B64__;
+  if (b64) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return (await WebAssembly.instantiate(bytes, imports)).instance;
+  }
+  if (WebAssembly.instantiateStreaming) {
+    try { return (await WebAssembly.instantiateStreaming(fetch('pkg/night_scape.wasm'), imports)).instance; }
+    catch (_) {}
+  }
+  const bytes = await (await fetch('pkg/night_scape.wasm')).arrayBuffer();
+  return (await WebAssembly.instantiate(bytes, imports)).instance;
+}
+
+function writeStrToLoadBuf(str) {
+  const bytes = enc.encode(str);
+  const ptr = wasm.ns_alloc_load_buf(bytes.length);
+  new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+}
+
+function syncSavesFromStorage() {
+  for (let i = 1; i <= 3; i++) {
+    try {
+      const raw = localStorage.getItem(slotKey(i));
+      if (raw) { writeStrToLoadBuf(raw); wasm.ns_set_slot_meta(i); }
+    } catch (_) {}
+  }
+}
+
+function flushHostRequests() {
+  const dirty = wasm.ns_take_save_dirty();
+  if (dirty > 0) {
+    const ptr = wasm.ns_save_buf_ptr(), len = wasm.ns_save_buf_len();
+    const raw = dec.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+    try { localStorage.setItem(slotKey(dirty), raw); } catch (_) {}
+  }
+  const loadSlot = wasm.ns_take_load_req();
+  if (loadSlot > 0) {
+    try {
+      const raw = localStorage.getItem(slotKey(loadSlot));
+      if (raw) { writeStrToLoadBuf(raw); wasm.ns_apply_load(loadSlot); }
+    } catch (_) {}
+  }
+  const delSlot = wasm.ns_take_delete_req();
+  if (delSlot > 0 && confirm(`Delete Save Slot ${delSlot}?`)) {
+    try { localStorage.removeItem(slotKey(delSlot)); } catch (_) {}
+    wasm.ns_clear_slot_meta(delSlot);
+  }
+  let sfxId;
+  while ((sfxId = wasm.ns_pop_sfx()) !== 0) playSfx(sfxId);
+}
+
+loadWasm().then(inst => {
+  wasm = inst.exports;
+  wasm.ns_init((Date.now() ^ (Math.random() * 0xFFFFFFFF)) >>> 0);
+  syncSavesFromStorage();
+  const bootMs = (performance.now() - tBoot).toFixed(1);
+  bootTag.textContent = `RUST/WASM ${bootMs}ms`;
+
+  const toCanvas = e => {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width * 400, y: (e.clientY - r.top) / r.height * 240 };
+  };
+
+  addEventListener('keydown', e => {
+    if (PREVENT.has(e.code)) e.preventDefault();
+    initAudio();
+    if (ac && wasm.ns_mode() !== 0 && wasm.ns_mode() !== 9) { musicOn = true; }
+    if (e.code === 'KeyM' && !e.repeat) { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.45; muteBtn.textContent = muted ? '\u266a SOUND OFF' : '\u266a SOUND ON'; return; }
+    const bit = KEY_MAP[e.code];
+    if (bit) {
+      if (!e.repeat) wasm.ns_press(bit);
+      keyMask |= bit;
+      wasm.ns_set_keys(keyMask);
+      if (/^(Arrow|Key[WASD])/.test(e.code)) wasm.ns_mouse_move(0, 0, 0);
+    }
+    const si = SLOT_KEYS.indexOf(e.code);
+    if (si >= 0 && !e.repeat) wasm.ns_select_slot(si);
+  });
+  addEventListener('keyup', e => {
+    const bit = KEY_MAP[e.code];
+    if (bit) { keyMask &= ~bit; wasm.ns_set_keys(keyMask); }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse') { const p = toCanvas(e); wasm.ns_mouse_move(p.x, p.y, 1); }
+  });
+  cv.addEventListener('pointerleave', () => { wasm.ns_mouse_move(0, 0, 0); wasm.ns_mouse_up(); });
+  cv.addEventListener('pointerup', () => wasm.ns_mouse_up());
+  cv.addEventListener('pointercancel', () => wasm.ns_mouse_up());
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); cv.focus(); initAudio();
+    const p = toCanvas(e);
+    wasm.ns_mouse_move(p.x, p.y, e.pointerType === 'mouse' ? 1 : 0);
+    wasm.ns_click(p.x, p.y);
+    if (ac && wasm.ns_mode() !== 0) musicOn = true;
+  });
+  cv.addEventListener('wheel', e => { e.preventDefault(); wasm.ns_wheel(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+
+  document.getElementById('saveBtn').addEventListener('click', () => { initAudio(); wasm.ns_btn_save(); cv.focus(); });
+  document.getElementById('savesBtn').addEventListener('click', () => { initAudio(); wasm.ns_btn_saves(); cv.focus(); });
+  document.getElementById('styleBtn').addEventListener('click', () => { initAudio(); wasm.ns_btn_style(); cv.focus(); });
+  document.getElementById('newBtn').addEventListener('click', () => {
+    if (confirm(`Start a brand new farm in Slot ${wasm.ns_active_slot()}? Its save will be overwritten.`)) {
+      initAudio(); wasm.ns_btn_new(); cv.focus();
+    }
+  });
+  muteBtn.addEventListener('click', () => {
+    initAudio(); muted = !muted; if (master) master.gain.value = muted ? 0 : 0.45;
+    muteBtn.textContent = muted ? '\u266a SOUND OFF' : '\u266a SOUND ON'; cv.focus();
+  });
+  if (matchMedia('(pointer: coarse)').matches) document.getElementById('touch').classList.add('show');
+  document.querySelectorAll('[data-bit]').forEach(b => {
+    const bit = parseInt(b.dataset.bit, 10);
+    b.addEventListener('pointerdown', e => { e.preventDefault(); initAudio(); keyMask |= bit; wasm.ns_set_keys(keyMask); wasm.ns_press(bit); });
+    ['pointerup','pointerleave','pointercancel'].forEach(ev => b.addEventListener(ev, e => { e.preventDefault(); keyMask &= ~bit; wasm.ns_set_keys(keyMask); }));
+  });
+
+  let last = performance.now(), acc = 0;
+  const DT = 1000 / 60;
+  function frame(t) {
+    acc += Math.min(100, t - last); last = t;
+    while (acc >= DT) { wasm.ns_step(); acc -= DT; }
+    flushHostRequests();
+    wasm.ns_render();
+    const ptr = wasm.ns_fb_ptr(), len = wasm.ns_fb_len();
+    imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, len));
+    ctx.putImageData(imgData, 0, 0);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  cv.focus({ preventScroll: true });
+});
+})();
+</script>
+</body>
+</html>
